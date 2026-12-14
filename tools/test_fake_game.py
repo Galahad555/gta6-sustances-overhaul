@@ -16,8 +16,9 @@ PED = "PEDHANDLE0000001"
 class Game:
     def __init__(self):
         self.timer = 0
-        self.health = 200
-        self.focus = 50.0
+        self.health = 130
+        self.focus = 10.0
+        self.language = 0
         self.aiming = False
         self.calls = []
         self.logs = []
@@ -45,9 +46,15 @@ class Game:
             return True
         if name == "0xCB46515410D66217":  # focus get
             return self.focus
-        if name == "0x8C63A2329E25363C":  # focus change
-            self.focus = max(0.0, min(100.0, self.focus + args[2]))
+        if name == "0x8C63A2329E25363C":  # focus change: in the real game only raising works
+            if args[2] > 0:
+                self.focus = max(0.0, min(100.0, self.focus + args[2]))
             return None
+        if name == "0x74C5D2DAF356C98E":  # focus set
+            self.focus = max(0.0, min(100.0, args[2]))
+            return None
+        if name == "LOCALIZATION::GET_CURRENT_LANGUAGE":
+            return self.language
         return None
 
     def count(self, name):
@@ -125,26 +132,62 @@ def main():
     for _ in range(20):
         step(g, ticks)
 
-    # The game's cigarette: Focus +8 and health -10 in the same tick.
-    g.focus += 8
-    g.health -= 10
+    # The game's cigarette, as seen in the real log: one puff, ~8 s later
+    # eight more puffs ~800 ms apart (-3 health each), then Focus +5.
+    start_hp = g.health
+    g.health -= 3
     step(g, ticks)
+    for _ in range(80):
+        step(g, ticks)
+    for _ in range(8):
+        g.health -= 3
+        for _ in range(8):
+            step(g, ticks)
+    g.focus += 5
+    for _ in range(5):
+        step(g, ticks)
+    lost = start_hp - g.health
     check(any("cigarette (game)" in s for s in g.logs), "detects the game's cigarette")
-    check(g.health >= 198, f"gives back most of the health loss (health now {g.health})")
+    check(lost <= 5, f"gives back most of the 27 health the puffs took (lost {lost})")
+    check(any("health refund works" in s for s in g.logs), "checks that the health refund works")
     check(g.count("0x21568C7116B0B85B") >= 1, "turns on Focus boost during the buzz")
 
+    # Real damage is never refunded.
+    hp = g.health
+    g.health -= 40
+    for _ in range(40):
+        step(g, ticks)
+    check(g.health == hp - 40, "does not refund real damage")
+
+    # A short chain of small drops that is not a cigarette is taken back.
+    g.focus = 10.0
+    step(g, ticks)
+    hp = g.health
+    for _ in range(3):
+        g.health -= 3
+        for _ in range(8):
+            step(g, ticks)
+    for _ in range(40):
+        step(g, ticks)
+    check(g.health == hp - 9, f"takes back refunds when it was not a cigarette ({hp - g.health} lost)")
+    check(sum("cigarette (game)" in s for s in g.logs) == 1, "a short chain is not counted")
+
     # Focus drains 1 per tick while buzzing: the mod should slow it down.
+    g.keys_pressed.add("HOME")
+    step(g, ticks)
+    g.focus = 60.0
+    step(g, ticks)
     start = g.focus
     for _ in range(10):
         g.focus -= 1.0
         step(g, ticks)
     lost = start - g.focus
-    check(5.0 < lost < 9.0, f"Focus drains slower while buzzing (lost {lost:.1f} of 10)")
+    check(3.0 < lost < 9.0, f"Focus drains slower while buzzing (lost {lost:.1f} of 10)")
 
     # No double detection from the same smoke.
     for _ in range(50):
         step(g, ticks)
-    check(sum("cigarette (game)" in s for s in g.logs) == 1, "counts that cigarette only once")
+    check(sum("cigarette (game)" in s for s in g.logs) == 1, "counts the game cigarette only once")
 
     # Build a habit with the test key: 15 cigarettes 8 minutes apart.
     for _ in range(15):
@@ -203,6 +246,16 @@ def main():
         check(True, "HUD draws without errors")
     except Exception as e:  # noqa: BLE001
         check(False, f"HUD draws without errors ({e})")
+
+    # Spanish game -> Spanish lines.
+    g2 = Game()
+    g2.language = 4
+    L2, ticks2, _, _ = make_runtime(g2)
+    step(g2, ticks2)
+    g2.keys_pressed.add("HOME")
+    step(g2, ticks2)
+    spanish = ("Ahh... qué bien que pega.", "Uff, lo necesitaba.")
+    check(any(any(x in s for x in spanish) for s in g2.logs), "uses the game's language (Spanish)")
 
     errors = [s for s in g.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))

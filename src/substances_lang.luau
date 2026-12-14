@@ -1,0 +1,152 @@
+-- Substances Overhaul: player-facing text.
+--
+-- Every language is one table with the same keys. Lines are written the way
+-- people actually talk (slang is welcome). To add a language: copy the "en"
+-- block, translate it, and add its game language id to M.byGameLanguage.
+-- Missing keys fall back to English.
+
+local M = {}
+
+M.texts = {
+    en = {
+        buzz = { "Ahh... that hits the spot.", "Damn, I needed that." },
+        buzzWeak = { "Can barely feel it anymore...", "These used to hit way harder." },
+        craving = { "I could really use a smoke...", "Man, I'm dying for a cig." },
+        withdrawal = { "Hands are shaking. Need a smoke, NOW.", "Can't think straight without a cig." },
+        overdose = { "Ugh... head's spinning. Too many.", "Whoa... I'm gonna be sick." },
+        relief = { "Finally...", "Oh yeah, there it is." },
+        cough = "*cough cough*",
+        reset = "Substances Overhaul: progress reset.",
+        hud_normal = "Nicotine: fine",
+        hud_buzz = "Nicotine: buzzed",
+        hud_craving = "Nicotine: craving",
+        hud_withdrawal = "Nicotine: WITHDRAWAL",
+        hud_overdose = "Nicotine: dizzy",
+    },
+    es = {
+        buzz = { "Ahh... qué bien que pega.", "Uff, lo necesitaba." },
+        buzzWeak = { "Ya ni lo siento...", "Antes me pegaba mucho más." },
+        craving = { "Necesito un pucho...", "Me muero por un faso." },
+        withdrawal = { "Me tiemblan las manos. Necesito un pucho YA.", "No puedo pensar sin fumar." },
+        overdose = { "Uf... me re mareé. Me pasé.", "Todo me da vueltas..." },
+        relief = { "Por fin...", "Ahora sí, papá." },
+        cough = "*cof cof*",
+        reset = "Substances Overhaul: progreso borrado.",
+        hud_normal = "Nicotina: bien",
+        hud_buzz = "Nicotina: subidón",
+        hud_craving = "Nicotina: ansiedad",
+        hud_withdrawal = "Nicotina: ABSTINENCIA",
+        hud_overdose = "Nicotina: mareado",
+    },
+    pt = {
+        buzz = { "Ahh... isso que é vida.", "Caramba, eu tava precisando." },
+        buzzWeak = { "Nem sinto mais nada...", "Antes batia bem mais forte." },
+        craving = { "Tô precisando de um cigarrinho...", "Tô morrendo por um cigarro." },
+        withdrawal = { "Minhas mãos tão tremendo. Preciso fumar JÁ.", "Não consigo pensar sem um cigarro." },
+        overdose = { "Eita... tô zonzo. Exagerei.", "Tá tudo girando..." },
+        relief = { "Finalmente...", "Ahh, agora sim." },
+        cough = "*cof cof*",
+        reset = "Substances Overhaul: progresso apagado.",
+        hud_normal = "Nicotina: de boa",
+        hud_buzz = "Nicotina: na brisa",
+        hud_craving = "Nicotina: fissura",
+        hud_withdrawal = "Nicotina: ABSTINÊNCIA",
+        hud_overdose = "Nicotina: zonzo",
+    },
+    fr = {
+        buzz = { "Ahh... ça fait du bien.", "Putain, j'en avais besoin." },
+        buzzWeak = { "Je sens presque plus rien...", "Avant ça tapait beaucoup plus." },
+        craving = { "Je me grillerais bien une clope...", "Je crève d'envie d'une clope." },
+        withdrawal = { "J'ai les mains qui tremblent. Il me faut une clope, LÀ.", "J'arrive pas à me concentrer sans clope." },
+        overdose = { "Ouh... la tête me tourne. J'ai abusé.", "Tout tourne..." },
+        relief = { "Enfin...", "Ahh, voilà." },
+        cough = "*kof kof*",
+        reset = "Substances Overhaul : progression effacée.",
+        hud_normal = "Nicotine : ça va",
+        hud_buzz = "Nicotine : planant",
+        hud_craving = "Nicotine : en manque",
+        hud_withdrawal = "Nicotine : SEVRAGE",
+        hud_overdose = "Nicotine : étourdi",
+    },
+    de = {
+        buzz = { "Ahh... das tut gut.", "Mann, das hab ich gebraucht." },
+        buzzWeak = { "Ich merk kaum noch was...", "Früher hat das viel mehr reingeknallt." },
+        craving = { "Ich bräuchte echt 'ne Kippe...", "Ich sterbe für 'ne Kippe." },
+        withdrawal = { "Meine Hände zittern. Ich brauch JETZT 'ne Kippe.", "Ohne Kippe kann ich nicht klar denken." },
+        overdose = { "Uff... mir ist schwindlig. Zu viele.", "Alles dreht sich..." },
+        relief = { "Endlich...", "Ahh, so ist's gut." },
+        cough = "*hust hust*",
+        reset = "Substances Overhaul: Fortschritt zurückgesetzt.",
+        hud_normal = "Nikotin: okay",
+        hud_buzz = "Nikotin: high",
+        hud_craving = "Nikotin: Schmacht",
+        hud_withdrawal = "Nikotin: ENTZUG",
+        hud_overdose = "Nikotin: schwindlig",
+    },
+    it = {
+        buzz = { "Ahh... ci voleva proprio.", "Cavolo, ne avevo bisogno." },
+        buzzWeak = { "Non la sento quasi più...", "Prima mi prendeva molto di più." },
+        craving = { "Mi farei proprio una paglia...", "Muoio dalla voglia di una sigaretta." },
+        withdrawal = { "Mi tremano le mani. Mi serve una paglia, ORA.", "Non riesco a pensare senza fumare." },
+        overdose = { "Uff... mi gira la testa. Ho esagerato.", "Gira tutto..." },
+        relief = { "Finalmente...", "Ahh, ecco." },
+        cough = "*coff coff*",
+        reset = "Substances Overhaul: progressi azzerati.",
+        hud_normal = "Nicotina: ok",
+        hud_buzz = "Nicotina: su di giri",
+        hud_craving = "Nicotina: voglia",
+        hud_withdrawal = "Nicotina: ASTINENZA",
+        hud_overdose = "Nicotina: stordito",
+    },
+    pl = {
+        buzz = { "Ahh... od razu lepiej.", "Kurde, tego mi było trzeba." },
+        buzzWeak = { "Już prawie nic nie czuję...", "Kiedyś to bardziej wchodziło." },
+        craving = { "Zapaliłbym szluga...", "Umieram bez fajki." },
+        withdrawal = { "Ręce mi się trzęsą. Muszę zapalić, TERAZ.", "Nie mogę myśleć bez fajki." },
+        overdose = { "Ugh... kręci mi się w głowie. Przesadziłem.", "Wszystko wiruje..." },
+        relief = { "Nareszcie...", "Ahh, no i jest." },
+        cough = "*khe khe*",
+        reset = "Substances Overhaul: postęp wyzerowany.",
+        hud_normal = "Nikotyna: ok",
+        hud_buzz = "Nikotyna: faza",
+        hud_craving = "Nikotyna: głód",
+        hud_withdrawal = "Nikotyna: ODSTAWIENIE",
+        hud_overdose = "Nikotyna: zawroty",
+    },
+    ru = {
+        buzz = { "Ааах... вот это кайф.", "Блин, как же мне это было нужно." },
+        buzzWeak = { "Уже почти не вставляет...", "Раньше вставляло куда сильнее." },
+        craving = { "Щас бы сигаретку...", "Умираю, как курить хочу." },
+        withdrawal = { "Руки трясутся. Мне надо закурить, СРОЧНО.", "Не могу соображать без сигареты." },
+        overdose = { "Ух... голова кружится. Перебор.", "Всё плывёт..." },
+        relief = { "Наконец-то...", "Ааа, вот оно." },
+        cough = "*кхе-кхе*",
+        reset = "Substances Overhaul: прогресс сброшен.",
+        hud_normal = "Никотин: норм",
+        hud_buzz = "Никотин: кайф",
+        hud_craving = "Никотин: тянет",
+        hud_withdrawal = "Никотин: ЛОМКА",
+        hud_overdose = "Никотин: кружится",
+    },
+}
+
+-- Game language id (LOCALIZATION::GET_CURRENT_LANGUAGE) -> our language.
+-- Same order as the RAGE engine's eLanguage; Asian languages fall back to English
+-- until someone adds them.
+M.byGameLanguage = {
+    [0] = "en", [1] = "fr", [2] = "de", [3] = "it", [4] = "es", [5] = "pt",
+    [6] = "pl", [7] = "ru", [11] = "es",
+}
+
+-- Returns a lookup function: t("buzz") -> string or list.
+function M.make(lang)
+    local base = M.texts.en
+    local chosen = M.texts[lang] or base
+    return function(key)
+        local v = chosen[key]
+        if v == nil then v = base[key] end
+        return v
+    end
+end
+
+return M

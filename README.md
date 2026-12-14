@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 0.1 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 0.2 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
 
 ## Why
 
@@ -10,23 +10,23 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 
 ## What it does
 
-- **Buzz (2 min):** Focus drains 40% slower, boosted Focus turns on, and your aim is steadier.
+- **Buzz (2 min):** Focus drains 40% slower and boosted Focus turns on.
 - **Tolerance:** each cigarette works a little less, down to 30% of the effect if you smoke a lot.
 - **Dependence:** smoke often and your body starts asking for it.
   - **Craving:** Focus stops refilling by itself.
-  - **Withdrawal:** your aim shakes, Focus drains twice as fast and your aim spread gets worse.
+  - **Withdrawal:** your aim shakes and Focus drains twice as fast.
 - **Chain smoking** (3 or more in a row): dizziness.
 - **Lungs:** damage builds up over time. It causes coughing, slower stamina recharge and slower health regen.
 - The game's immediate health loss is cut to 15%. The real cost is the long-term damage.
 
-You smoke with the game's own inventory cigarette. The mod detects it because the game raises your Focus and lowers your health at the same moment.
+You smoke with the game's own inventory cigarette. Each puff costs 3 health in the base game; the mod recognises that chain of puffs, gives most of that health back while you smoke, and counts the cigarette. Any other damage is never refunded.
 
 ## Install
 
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. Optional: copy `dist/scripts/substances_diag.luau` too, to see what the game does when you smoke.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v0.1 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v0.2 loaded`.
 
 ## Keys
 
@@ -36,11 +36,15 @@ You smoke with the game's own inventory cigarette. The mod detects it because th
 | `HOME` | "Test" smoke without a cigarette |
 | `DELETE` + `HOME` | Reset all progress |
 
-Keys, language (`en` / `es`) and every tuning value are in `CONFIG` at the top of `substances_overhaul.luau`.
+Keys, language and every tuning value are in `CONFIG` at the top of `substances_overhaul.luau`.
+
+## Languages
+
+The mod follows the game's language automatically: English, Spanish, Portuguese, French, German, Italian, Polish and Russian. Lines are written the way people talk, slang included. Other languages fall back to English. To add one, copy the `en` block in `src/substances_lang.luau`.
 
 ## Diagnostics
 
-`substances_diag.luau` logs every change to health, Focus and stamina, and lets you test the effects one by one with `NUMPAD1` to `NUMPAD5`. The instructions are at the top of the file. Remove it when you are done.
+`substances_diag.luau` logs every change to health and Focus, and lets you test the game calls one by one with `NUMPAD1` to `NUMPAD7`. The instructions are at the top of the file. Remove it when you are done.
 
 ## Save data
 
