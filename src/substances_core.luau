@@ -18,7 +18,7 @@ local function newSubstanceState()
         level = 0,
         tolerance = 0,
         dependence = 0,
-        buzzes = {},              -- { { left = seconds, strength = n } }
+        buzzes = {},              -- { { left = seconds, total = seconds } }
         minSinceBuzzDose = 1e9,   -- minutes since the last product that gives a buzz
         doses = 0,                -- lifetime count
     }
@@ -90,7 +90,7 @@ function Core.debugSet(self, subId, opts)
     if opts.lungs then self.lungs = clamp(opts.lungs, 0, 100) end
     s.buzzes = {}
     if opts.buzzSec and opts.buzzSec > 0 then
-        table.insert(s.buzzes, { left = opts.buzzSec, total = opts.buzzSec, strength = Core.effectiveness(self, subId) })
+        table.insert(s.buzzes, { left = opts.buzzSec, total = opts.buzzSec })
         s.minSinceBuzzDose = 0
     else
         s.minSinceBuzzDose = 1e9
@@ -114,7 +114,7 @@ function Core.use(self, productId)
     if p.buzz then
         s.minSinceBuzzDose = 0
         local dur = def.buzzDurationSec * (p.buzzDurationMult or 1)
-        table.insert(s.buzzes, { left = dur, total = dur, strength = eff })
+        table.insert(s.buzzes, { left = dur, total = dur })
     end
     if (p.lungDamage or 0) > 0 then
         self.lungs = clamp(self.lungs + p.lungDamage, 0, 100)
@@ -170,16 +170,19 @@ function Core.status(self, subId)
     local def = self.data.substances[subId]
     local s = self.subs[subId]
 
-    -- Buzz: sum of active buzzes, each fading out over its last third.
-    local buzz = 0
+    local threshold = s.dependence * def.cravingScale
+
+    -- Buzz: only while a recent dose is "kicking in" (fades over its last
+    -- third), and as strong as the nicotine you have above what you need,
+    -- reduced by tolerance.
+    local recent = 0
     for _, b in ipairs(s.buzzes) do
-        local fade = clamp(b.left / (b.total / 3), 0, 1)
-        buzz = buzz + b.strength * fade
+        recent = math.max(recent, clamp(b.left / (b.total / 3), 0, 1))
     end
-    buzz = clamp(buzz, 0, def.buzzMaxStack)
+    local above = clamp((s.level - threshold) / def.buzzFullAbove, 0, def.buzzMaxStack)
+    local buzz = recent * above * Core.effectiveness(self, subId)
 
     -- Craving / withdrawal.
-    local threshold = s.dependence * def.cravingScale
     local need = 0
     if s.dependence >= def.cravingMinDependence and threshold > 0 and s.level < threshold then
         need = (threshold - s.level) / threshold
@@ -226,8 +229,6 @@ function Core.modifiers(self)
     local m = {
         focusDrainMult = 1,
         focusRegen = true,
-        focusBoost = false,
-        inaccuracyMult = 1,
         aimTremor = 0,
         dizziness = 0,
         staminaRechargeMult = 1,
@@ -243,10 +244,8 @@ function Core.modifiers(self)
         local function apply(fx, t)
             if not fx or t <= 0 then return end
             if fx.focusDrainMult then m.focusDrainMult = m.focusDrainMult * blend(fx.focusDrainMult, t) end
-            if fx.inaccuracyMult then m.inaccuracyMult = m.inaccuracyMult * blend(fx.inaccuracyMult, t) end
             if fx.staminaRechargeMult then m.staminaRechargeMult = m.staminaRechargeMult * blend(fx.staminaRechargeMult, t) end
             if fx.focusRegen == false and t >= 0.25 then m.focusRegen = false end
-            if fx.focusBoost and t >= 0.3 then m.focusBoost = true end
             if fx.aimTremor then m.aimTremor = m.aimTremor + fx.aimTremor * t end
             if fx.dizziness then m.dizziness = m.dizziness + fx.dizziness * t end
         end
@@ -272,7 +271,6 @@ function Core.modifiers(self)
     m.aimTremor = clamp(m.aimTremor, 0, 1)
     m.dizziness = clamp(m.dizziness, 0, 1)
     m.focusDrainMult = clamp(m.focusDrainMult, 0.2, 4)
-    m.inaccuracyMult = clamp(m.inaccuracyMult, 0.3, 3)
     m.staminaRechargeMult = clamp(m.staminaRechargeMult, 0.5, 2)
     m.healthRechargeMult = clamp(m.healthRechargeMult, 0.2, 2)
     return m

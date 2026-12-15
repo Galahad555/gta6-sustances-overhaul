@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 0.4 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 1.0 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
 
 ## Why
 
@@ -10,7 +10,7 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 
 ## What it does
 
-- **Buzz (2 min):** while you use Focus it drains up to 40% slower, and boosted Focus (a bigger bar) turns on. The game's own Focus gain at the end of a cigarette stays as it is.
+- **Buzz (2 min):** while you use Focus it drains slower. How much slower depends on how much nicotine you have above what your body needs: about 40% slower after one cigarette, up to 60% if you stack them. Smoke in withdrawal and the cigarette mostly makes you feel normal again. The game's own Focus gain at the end of a cigarette, and your Focus boost, are left as they are.
 - **Tolerance:** each cigarette works a little less, down to 30% of the effect if you smoke a lot.
 - **Dependence:** smoke often and your body starts asking for it.
   - **Craving:** Focus stops refilling by itself.
@@ -26,7 +26,7 @@ You smoke with the game's own inventory cigarette. Each puff costs 3 health in t
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v0.4 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.0 loaded`.
 
 ## Keys
 
@@ -50,6 +50,7 @@ With the debug panel open:
 | `NUMPAD8` | Wrecked lungs |
 | `NUMPAD9` | Automatic test of every stage (see below) |
 | `NUMPAD0` | Freeze or unfreeze the addiction clock |
+| `DECIMAL` (numpad `.`) | Change the language of the messages (saved) |
 
 Presets change your real progress. `NUMPAD1` or `DELETE` + `HOME` brings you back to zero.
 
@@ -59,7 +60,7 @@ Keys, language and every tuning value are in `CONFIG` at the top of `substances_
 
 The mod follows the game's language automatically: English, Spanish, Portuguese, French, German, Italian, Polish and Russian. Lines are written the way people talk, slang included. Other languages fall back to English. To add one, copy the `en` block in `src/substances_lang.luau`.
 
-GTA VI reports its language as a hash, and only the English one is known so far. If your game is in another language, `vise.log` shows `game language id <number>`: open an issue with that number and your language. Meanwhile you can force a language with `language` in `CONFIG`.
+GTA VI reports its language as a hash, and only the English one is known so far. If the messages come out in the wrong language, open the debug panel and press numpad `.` until it is right; your choice is saved. The panel also shows the game's language id: open an issue with that number and your language so it can be detected automatically.
 
 ## Debug panel and automatic test
 

@@ -187,12 +187,11 @@ def main():
     check(any("cigarette (game)" in s for s in g.logs), "detects the game's cigarette")
     check(lost <= 5, f"gives back most of the 27 health the puffs took (lost {lost})")
     check(any("health refund works" in s for s in g.logs), "checks that the health refund works")
-    check(g.boosted, "turns on Focus boost during the buzz")
-    check(any("full bar = 25.00" in s for s in g.logs), "re-measures the bigger boosted bar (25)")
+    check(g.count("0x21568C7116B0B85B") == 0, "never touches the player's Focus boost")
 
     # Second cigarette, as in the second real log: irregular gaps (walking),
     # natural regen ticks in the middle, Focus rise ~5 s after the last puff.
-    for _ in range(100):
+    for _ in range(700):
         step(g, ticks)
     start_hp = g.health
     t0 = g.timer
@@ -213,6 +212,27 @@ def main():
     lost = start_hp - g.health
     check(lost <= 2, f"refunds that one too (net {lost} with +7 regen)")
 
+    # A slow cigarette with a long pause in the middle (the "I needed that"
+    # out of nowhere bug): 5 puffs, a 12 s pause, 3 more puffs, Focus rise.
+    for _ in range(700):
+        step(g, ticks)
+    before = sum("cigarette (game)" in s for s in g.logs)
+    t0 = g.timer
+    events = [(k * 900, -3) for k in range(5)] + [(16000 + k * 900, -3) for k in range(3)] + [(21000, "focus")]
+    for at, what in events:
+        while g.timer - t0 < at:
+            step(g, ticks)
+        if what == "focus":
+            g.focus = min(g.focus_max(), g.focus + 5)
+        else:
+            g.health += what
+    for _ in range(100):
+        step(g, ticks)
+    after = sum("cigarette (game)" in s for s in g.logs)
+    check(after - before == 1, f"a cigarette with a long pause is counted once ({after - before})")
+    for _ in range(700):
+        step(g, ticks)
+
     # Real damage is never refunded.
     hp = g.health
     g.health -= 40
@@ -230,7 +250,7 @@ def main():
     for _ in range(110):
         step(g, ticks)
     check(g.health == hp - 9, f"takes back refunds when it was not a cigarette ({hp - g.health} lost)")
-    check(sum("cigarette (game)" in s for s in g.logs) == 2, "a short chain is not counted")
+    check(sum("cigarette (game)" in s for s in g.logs) == 3, "a short chain is not counted")
 
     # THE main feature: while buzzed, Focus drains slower when you use it.
     press(g, ticks, "HOME")
@@ -250,7 +270,17 @@ def main():
 
     for _ in range(50):
         step(g, ticks)
-    check(sum("cigarette (game)" in s for s in g.logs) == 2, "counts each game cigarette only once")
+    check(sum("cigarette (game)" in s for s in g.logs) == 3, "counts each game cigarette only once")
+
+    # The player's own boost turns on (bigger bar): the mod follows it.
+    g.boosted = True
+    g.focus = 22.0
+    step(g, ticks)
+    lost = use_focus(g, ticks, 0.5, 10)
+    check(any("Focus bar size changed" in s for s in g.logs), "notices when the game's boost changes the bar size")
+    check(lost < 4.5, f"still drains slower with the bigger bar (lost {lost:.2f} of 5.0)")
+    g.boosted = False
+    g.focus = min(g.focus, 20.0)
 
     # Build a habit with the test key: 15 cigarettes 8 minutes apart, then stop.
     for _ in range(15):
@@ -366,7 +396,18 @@ def main():
     spanish = ("Ahh... qué bien que pega.", "Uff, lo necesitaba.")
     check(any(any(x in s for x in spanish) for s in g2.logs), "uses the game's language (Spanish)")
 
-    errors = [s for s in g.logs + g2.logs if "error" in s.lower()]
+    # The player can pick the language in the panel (numpad "."), and it is saved.
+    g3 = Game()
+    g3.language = 123456  # a language id the mod does not know
+    L3, ticks3, _, storage3 = make_runtime(g3)
+    step(g3, ticks3)
+    press(g3, ticks3, "END")
+    press(g3, ticks3, "DECIMAL")
+    press(g3, ticks3, "DECIMAL")
+    check(storage3.get("language") == "es", f"numpad . cycles the language and saves it ({storage3.get('language')})")
+    check(any(any(x in s for x in spanish) for s in g3.logs), "messages switch to the chosen language")
+
+    errors = [s for s in g.logs + g2.logs + g3.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")

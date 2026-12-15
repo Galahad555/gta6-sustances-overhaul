@@ -1,8 +1,9 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v0.4: cigarettes
+-- Substances Overhaul (GTA VI, VISE Luau) - v1.0: cigarettes
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
---   * Buzz: Focus drains slower while you use it, and you get boosted Focus.
+--   * Buzz: Focus drains slower while you use it. The more nicotine you have
+--     above what your body needs, the stronger. Your Focus boost is never touched.
 --   * Tolerance: each cigarette works a little less.
 --   * Dependence: if you don't smoke, craving (Focus stops refilling by
 --     itself) and then withdrawal (Focus drains twice as fast, shaky hands,
@@ -22,6 +23,7 @@
 --     NUMPAD1..8   jump to a stage (clean, buzz, craving, withdrawal...)
 --     NUMPAD9      automatic test of every stage (results go to vise.log)
 --     NUMPAD0      freeze/unfreeze the addiction clock
+--     DECIMAL      change the language of the messages (numpad "." key)
 -- ============================================================================
 
 -- ---------------------------------------------------------------- CONFIG ----
@@ -52,7 +54,7 @@ local CONFIG = {
     liveRefundFrom = 2,      -- start giving health back from this puff on
     puffsToConfirm = 5,      -- without a Focus rise, this many puffs = a cigarette
     detectFocusRise = 0.5,   -- a Focus rise during a session confirms it
-    detectCooldownMs = 8000, -- never count two cigarettes closer than this
+    detectCooldownMs = 60000, -- one cigarette is counted once: nothing else counts for 60 s
 
     -- Shaky hands (camera shake amplitude) at full withdrawal.
     tremorIdleAmplitude = 0.3,  -- always, while walking around
@@ -72,7 +74,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "0.4"
+local VERSION = "1.0"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -89,7 +91,6 @@ local NAT = {
     FOCUS_ENABLED = { "0xA062B76B21937A68", "h,i32->b" },
     FOCUS_GET = { "0xCB46515410D66217", "h,i32->f32" },           -- points (20 full, 25 boosted)
     FOCUS_SET = { "0x74C5D2DAF356C98E", "h,i32,f32->" },          -- FRACTION 0..1 of the bar
-    FOCUS_BOOST = { "0x21568C7116B0B85B", "h,b,b->" },
     FOCUS_ACTIVE = { "PLAYER::IS_SPECIAL_ABILITY_ACTIVE", "h,i32->b" },
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
@@ -158,6 +159,10 @@ Core.load(sim, vise.storage.get("state"))
 
 local tr = Lang.make("en")
 local langResolved = false
+local LANG_CHOICES = { "auto", "en", "es", "pt", "fr", "de", "it", "pl", "ru" }
+local langChoice = vise.storage.get("language") or CONFIG.language -- the player's pick is saved
+local langCurrent = "en"
+local gameLangId = nil
 
 local G = {
     ped = nil,
@@ -178,7 +183,6 @@ local G = {
     focusWritesOk = nil,    -- nil = not measured yet
     needCalibration = true,
     focusUse = { raw = 0, real = 0 },   -- Focus spent while active: game vs after our change
-    boostOurs = false,
     drunkOurs = 0,
     drunkCheckAt = nil,
     drunkWorks = nil,
@@ -214,14 +218,28 @@ end
 local function resolveLanguage()
     if langResolved then return end
     langResolved = true
-    local lang = CONFIG.language
+    gameLangId = N("GET_LANGUAGE")
+    local lang = langChoice
     if lang == "auto" then
-        local id = N("GET_LANGUAGE")
-        lang = Lang.fromGameId(id) or "en"
-        log("game language id " .. tostring(id) .. " -> " .. lang
-            .. (Lang.fromGameId(id) and "" or " (unknown id, using English)"))
+        lang = Lang.fromGameId(gameLangId) or "en"
+        log("game language id " .. tostring(gameLangId) .. " -> " .. lang
+            .. (Lang.fromGameId(gameLangId) and "" or " (unknown id, using English; pick yours in the debug panel)"))
+    else
+        log("language " .. lang .. " (chosen by the player; game id " .. tostring(gameLangId) .. ")")
     end
+    langCurrent = lang
     tr = Lang.make(lang)
+end
+
+local function nextLanguage()
+    local idx = 1
+    for i, l in ipairs(LANG_CHOICES) do
+        if l == langChoice then idx = i end
+    end
+    langChoice = LANG_CHOICES[idx % #LANG_CHOICES + 1]
+    vise.storage.set("language", langChoice)
+    langResolved = false
+    resolveLanguage()
 end
 
 -- --------------------------------------------------------------- HEALTH ----
@@ -267,10 +285,23 @@ local function calibrateFocus(ped, cur)
         full, cur, back, G.focusWritesOk and "OK" or "NOT OK"))
 end
 
+-- Writes Focus in points. If the read-back is off (the bar changed size, for
+-- example when the game's boost turns on or off), it re-measures and retries.
 local function setFocus(ped, points)
     if not G.focusWritesOk or not G.focusMax then return nil end
-    N("FOCUS_SET", ped, FOCUS_SLOT, clamp(points / G.focusMax, 0, 1))
-    return readFocus(ped)
+    local frac = clamp(points / G.focusMax, 0, 1)
+    N("FOCUS_SET", ped, FOCUS_SLOT, frac)
+    local back = readFocus(ped)
+    if back and frac > 0.05 and math.abs(back - points) > 0.15 then
+        local newMax = back / frac
+        if newMax > 5 and newMax < 100 then
+            log(string.format("Focus bar size changed: %.2f -> %.2f", G.focusMax, newMax))
+            G.focusMax = newMax
+            N("FOCUS_SET", ped, FOCUS_SLOT, clamp(points / newMax, 0, 1))
+            back = readFocus(ped)
+        end
+    end
+    return back
 end
 
 -- ---------------------------------------------------------------- SMOKE ----
@@ -426,7 +457,6 @@ end
 local function restoreAll()
     stopShake()
     if G.ped then
-        if G.boostOurs then N("FOCUS_BOOST", G.ped, false, false) end
         if G.drunkOurs > 0 then
             N("DRUNK_SET", G.ped, false, 0.0)
             N("DRUNK_RESET", G.ped)
@@ -435,7 +465,6 @@ local function restoreAll()
         N("STAMINA_RECHARGE", G.ped, 1.0)
         N("HEALTH_RECHARGE", G.ped, 1.0)
     end
-    G.boostOurs = false
     G.drunkOurs = 0
     G.applied = {}
 end
@@ -476,12 +505,12 @@ end
 
 local function snapshotLine(m, st)
     return string.format(
-        "%s nic %.0f/%.0f tol %.0f dep %.0f lungs %.0f | focus %s/%s wr %s drain x%.2f regen %s boost %s | shake %s %.2f drunk %.2f | stam x%.2f hp x%.2f cough %.1f/min",
-        st.stage, st.level, st.threshold, st.tolerance, st.dependence, sim.lungs,
+        "%s nic %.0f/%.0f high %.2f tol %.0f dep %.0f lungs %.0f | focus %s/%s wr %s drain x%.2f regen %s | shake %s %.2f drunk %.2f | stam x%.2f hp x%.2f cough %.1f",
+        st.stage, st.level, st.threshold, st.buzz, st.tolerance, st.dependence, sim.lungs,
         G.lastFocus and string.format("%.1f", G.lastFocus) or "-",
         G.focusMax and string.format("%.0f", G.focusMax) or "?",
         G.focusWritesOk == nil and "?" or (G.focusWritesOk and "ok" or "NO"),
-        m.focusDrainMult, m.focusRegen and "y" or "n", G.boostOurs and "y" or "n",
+        m.focusDrainMult, m.focusRegen and "y" or "n",
         G.shakeKind or "none", G.shakeAmp, G.drunkOurs,
         m.staminaRechargeMult, m.healthRechargeMult, m.coughPerMin)
 end
@@ -496,7 +525,7 @@ local function startAutotest(ped)
     local saved = Core.serialize(sim)
     local buzzes = {}
     for _, b in ipairs(sim.subs.nicotine.buzzes or {}) do
-        table.insert(buzzes, { left = b.left, total = b.total, strength = b.strength })
+        table.insert(buzzes, { left = b.left, total = b.total })
     end
     G.autotest = { step = 0, nextAt = 0, saved = saved, buzzes = buzzes, wasFrozen = G.frozen }
     G.frozen = true
@@ -573,6 +602,10 @@ local function handleKeys(ped)
             startAutotest(ped)
         end
     end
+    if vise.input.just_pressed("DECIMAL") then
+        nextLanguage()
+        say(pick(tr("buzz")))
+    end
     if vise.input.just_pressed("NUMPAD0") and not G.autotest then
         G.frozen = not G.frozen
         log("addiction clock " .. (G.frozen and "frozen" or "running"))
@@ -592,7 +625,6 @@ local function tick(dtHost)
         G.applied = {}
         G.lastHealth = nil
         G.lastFocus = nil
-        G.boostOurs = false
         G.drunkOurs = 0
         G.session = nil
         G.needCalibration = true
@@ -646,16 +678,6 @@ local function tick(dtHost)
     local smokedNow = G.tLastSmoke ~= smokedBefore
 
     local m = Core.modifiers(sim)
-
-    -- ---- Focus boost during the buzz (bigger bar) ----
-    if m.focusBoost ~= G.boostOurs then
-        N("FOCUS_BOOST", ped, m.focusBoost, false)
-        G.boostOurs = m.focusBoost
-        G.needCalibration = true
-        log("Focus boost " .. (m.focusBoost and "ON" or "OFF"))
-        focus = focus and readFocus(ped) or focus
-        G.lastFocus = focus
-    end
 
     -- ---- Focus: measure the bar once, then control drain speed and regen ----
     if focus and G.needCalibration and not G.focusActive and not G.session then
@@ -805,8 +827,9 @@ local function panelLines(h)
     add(string.format("Cigarettes smoked   %d%s", h.doses, h.puffs > 0 and ("  (puffs now: " .. h.puffs .. ")") or ""))
     add("EFFECTS NOW", "head")
     add(string.format("Focus drain speed   x%.2f   refills by itself: %s", m.focusDrainMult, m.focusRegen and "yes" or "NO"))
-    add(string.format("Boosted Focus       %s   bar %s / %s", G.boostOurs and "yes" or "no",
-        h.focus and string.format("%.1f", h.focus) or "-", G.focusMax and string.format("%.0f", G.focusMax) or "?"))
+    add(string.format("High strength       %s", pct(st.buzz)))
+    add(string.format("Focus bar           %s / %s", h.focus and string.format("%.1f", h.focus) or "-",
+        G.focusMax and string.format("%.0f", G.focusMax) or "?"))
     add(string.format("Shaking hands       %s%s", pct(m.aimTremor), h.aiming and "  (aiming)" or ""))
     add(string.format("Drunk walk          %s", pct(m.dizziness)))
     add(string.format("Coughs per minute   %.1f", m.coughPerMin))
@@ -819,6 +842,8 @@ local function panelLines(h)
     add("NUMPAD5 severe withdrawal  6 overdose", "dim")
     add("NUMPAD7 heavy smoker  8 wrecked lungs", "dim")
     add("NUMPAD9 autotest   0 freeze   HOME smoke   END close", "dim")
+    add(string.format("NUMPAD . language: %s%s   (game id %s)", langChoice,
+        langChoice == "auto" and (" = " .. langCurrent) or "", tostring(gameLangId)), "dim")
     return L
 end
 

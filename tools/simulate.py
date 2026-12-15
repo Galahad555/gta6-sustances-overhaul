@@ -23,7 +23,7 @@ def run(name, schedule_min, total_min, step_sec=5, report_every_min=5, start=Non
     if start:
         Core.load(st, L.table_from(start, recursive=True))
     print(f"\n=== {name} ===")
-    print(" min | stage      | nic  | needs  | tol | dep | lung | focusdrain | aimspread | tremor")
+    print(" min | stage      | nic  | needs  | tol | dep | lung | focusdrain | high | tremor")
     t = 0.0
     queue = list(schedule_min)
     next_report = 0.0
@@ -37,7 +37,7 @@ def run(name, schedule_min, total_min, step_sec=5, report_every_min=5, start=Non
         if t >= next_report * 60:
             m = Core.modifiers(st)
             print(f"{t/60:4.0f} | {s.stage:10s} | {s.level:4.0f} | {s.threshold:6.0f} | {s.tolerance:3.0f} | "
-                  f"{s.dependence:3.0f} | {st.lungs:4.1f} | {m.focusDrainMult:10.2f} | {m.inaccuracyMult:9.2f} | {m.aimTremor:7.2f}")
+                  f"{s.dependence:3.0f} | {st.lungs:4.1f} | {m.focusDrainMult:10.2f} | {s.buzz:4.2f} | {m.aimTremor:7.2f}")
             next_report += report_every_min
         Core.update(st, step_sec)
         t += step_sec

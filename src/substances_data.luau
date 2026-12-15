@@ -37,10 +37,12 @@ M.substances = {
         dependenceDecayPerMin = 1 / 5,
         dependenceDecayDelayMin = 30,
 
-        -- Buzz after a dose that gives one.
+        -- Buzz after a dose that gives one. Its strength depends on how much
+        -- nicotine you have ABOVE what your body needs (the craving threshold):
+        -- buzzFullAbove over the threshold = full buzz, more stacks up to
+        -- buzzMaxStack. Smoking in withdrawal mostly just makes you feel normal.
         buzzDurationSec = 120,
-        -- Buzz from several doses stacks up to this (1.5 = two fast cigarettes
-        -- feel stronger, at the risk of overdose).
+        buzzFullAbove = 35,
         buzzMaxStack = 1.5,
 
         -- Overdose: level above overdoseAt (+ tolerance * overdoseTolBonus).
@@ -52,26 +54,20 @@ M.substances = {
         -- Gameplay effects. Each is applied with the strength of its stage (0..1).
         effects = {
             buzz = {
-                focusDrainMult = 0.6,   -- Focus drains 40% slower while active
-                focusBoost = true,      -- the game's own "boosted Focus" while buzzing
-                inaccuracyMult = 0.75,  -- 25% steadier aim
-                staminaRechargeMult = 1.0,
+                focusDrainMult = 0.6,   -- Focus drains 40% slower while active (stronger buzz: up to 60%)
             },
             craving = {
                 focusRegen = false,     -- Focus does not fill by itself
-                inaccuracyMult = 1.1,
             },
             withdrawal = {
                 focusDrainMult = 2.0,   -- Focus drains twice as fast
                 focusRegen = false,
-                inaccuracyMult = 1.6,
-                aimTremor = 1.0,        -- hands shake while aiming
+                aimTremor = 1.0,        -- shaky hands (always, stronger when aiming)
                 staminaRechargeMult = 0.8,
             },
             overdose = {
-                inaccuracyMult = 1.5,
                 aimTremor = 0.6,
-                dizziness = 1.0,        -- drunk camera
+                dizziness = 1.0,        -- drunk walk + camera sway
             },
         },
     },
