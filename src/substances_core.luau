@@ -98,6 +98,14 @@ function Core.buzzSecondsLeft(self, subId)
     return def.rushHalfLifeMin * 60 * math.log(s.rush / need) / math.log(2)
 end
 
+-- Death: what is in your blood is gone; tolerance, dependence and lungs stay.
+function Core.clearBlood(self)
+    for _, s in pairs(self.subs) do
+        s.level = 0
+        s.rush = 0
+    end
+end
+
 -- Debug: put a substance straight into a given state.
 -- opts = { level, tolerance, dependence, lungs, rush }
 function Core.debugSet(self, subId, opts)

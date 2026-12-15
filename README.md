@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 1.4 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 1.5 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
 
 ## Why
 
@@ -16,9 +16,10 @@ In the base game a cigarette gives you a little Focus and takes a little health.
   - **Craving:** Focus stops refilling by itself.
   - **Withdrawal:** Focus drains up to twice as fast, your hands shake all the time (more when aiming) and stamina recharges slower.
 - **Chain smoking** (3 or more in a row): you walk like a drunk and the camera sways, plus a light tremor.
+- **Death:** dying clears the nicotine in your blood; tolerance, dependence and lungs stay.
 - **Lungs:** damage builds up over time. It causes coughing, stamina that drains up to 2.5x faster and recharges slower, and slower health regen. Lungs heal very slowly after an hour without smoking.
 - **Messages:** your character's thoughts show as subtitles at the bottom (`messageStyle` in `CONFIG`).
-- **Nicotine bar:** a thin amber bar shows how much buzz you have left. It fills while you smoke, drains during the buzz and disappears at zero. It always sits under the game's health, Focus and stamina bars that are on screen, following the dynamic HUD (bars that just changed, or all of them when you press down). Set `hudMode` in `CONFIG` to match your HUD setting (`dynamic`, `always`, `never`); position, size and colour are there too.
+- **Nicotine bar:** a thin amber bar shows how much buzz you have left. It fills while you smoke, drains during the buzz and disappears at zero. It always sits under the game's health, Focus and stamina bars that are on screen, following the dynamic HUD (bars that just changed, Focus while aiming, all of them for 13 s when you press down or while the item wheel is open). Set `hudMode` in `CONFIG` to match your HUD setting (`dynamic`, `always`, `never`); position, size and colour are there too.
 - The game's immediate health loss is cut to 15%. The real cost is the long-term damage.
 
 You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 health in the base game; the mod counts every puff as 1/9 of a cigarette (nicotine, kick, tolerance, dependence, lungs) and gives most of its health back right away. Two puffs and put it out still count as two puffs. The cigarette counts as finished when the game raises your Focus at the end. Other damage is not refunded (a hit of exactly 2–4 health can be taken for a puff). The health cost shown in the inventory is still the game's own number.
@@ -28,7 +29,7 @@ You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 h
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.4 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.5 loaded`.
 
 ## Keys
 
@@ -53,8 +54,7 @@ With the debug panel open:
 | `NUMPAD9` | Automatic test of every stage (see below) |
 | `NUMPAD0` | Freeze or unfreeze the addiction clock |
 | `DECIMAL` (numpad `.`) | Change the language of the messages (saved) |
-| `ADD` (numpad `+`) | HUD probe: tries the game's own undocumented HUD meters one by one, 4 s each, and logs each step |
-| `MULTIPLY` (numpad `*`) | Sound probe: plays the game's pain sounds 0–40 to find a cough; put its number in `coughSound` |
+| `MULTIPLY` (numpad `*`) | Sound probe: plays the game's pain sounds 0–40 to find a cough; put the numbers in `coughSounds` (default 3 and 6) |
 
 Presets change your real progress. `NUMPAD1` or `DELETE` + `HOME` brings you back to zero.
 

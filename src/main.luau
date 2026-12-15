@@ -1,5 +1,5 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v1.4.1: cigarettes
+-- Substances Overhaul (GTA VI, VISE Luau) - v1.5: cigarettes
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
 --   * Buzz: Focus drains slower while you use it. The more nicotine you have
@@ -24,7 +24,6 @@
 --     NUMPAD9      automatic test of every stage (results go to vise.log)
 --     NUMPAD0      freeze/unfreeze the addiction clock
 --     DECIMAL      change the language of the messages (numpad "." key)
---     ADD          HUD probe: tries the game's own HUD meters (numpad "+")
 --     MULTIPLY     sound probe: plays the game's pain sounds to find a cough (numpad "*")
 -- ============================================================================
 
@@ -43,9 +42,9 @@ local CONFIG = {
     messageStyle = "subtitle", -- "subtitle" (bottom centre) or "notice" (the game's side notices)
     subtitleSec = 4,
     subtitleY = 0.86,        -- fraction of screen height
-    -- Cough sound: a number from the sound probe (numpad * in the debug
-    -- panel) that sounds like a cough. nil = silent cough (camera shake only).
-    coughSound = nil,
+    -- Cough sounds: numbers from the sound probe (numpad * in the debug panel)
+    -- that sound like a cough. One is picked at random. {} = silent cough.
+    coughSounds = { 3, 6 },
     verboseLog = true,       -- detailed lines in vise.log (stage changes, status)
     statusLogSec = 10,       -- status line every N seconds while something is going on
 
@@ -82,8 +81,10 @@ local CONFIG = {
     hudMode = "dynamic",
     hudPeekKey = "DOWN",         -- keyboard: arrow down shows the HUD
     hudPeekPad = "DPAD_DOWN",    -- pad: D-pad down
-    hudPeekSec = 6,              -- how long the game keeps it after the press
-    hudMeterShowSec = 4,         -- how long a bar stays after its value changes
+    hudPeekSec = 13,             -- how long the game keeps it after the press
+    hudWheelKey = "TAB",         -- the item wheel shows every bar while it is open
+    hudWheelPad = "LB",
+    hudMeterShowSec = 4.5,       -- how long a bar stays after its value changes
     hudOrder = { "health", "stamina", "focus" },  -- the game's rows, top to bottom
     -- Sizes in pixels at 1080p (they scale with the screen height), measured
     -- on the game's own bars.
@@ -110,7 +111,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.4.1"
+local VERSION = "1.5"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -134,10 +135,6 @@ local NAT = {
     -- What the player is using (to tell a cigarette from a joint). Undocumented.
     ITEM_HASH = { "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY", "h->i32" },
     IN_ITEM_INTERACTION = { "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION", "h->b" },
-    -- Undocumented HUD calls, only used by the HUD probe in the debug panel.
-    HUD_METER_CHANGED = { "HUD::_NOTIFY_HUD_METER_CHANGED", "i32->" },
-    HUD_SIGNAL_STAMINA = { "HUD::_SIGNAL_STAMINA_HUD_METER", "->" },
-    HUD_ITEM_EFFECT_METER = { "PLAYER::_SET_ITEM_EFFECT_METER_ACTIVE", "i32,b,b->" },
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
     SHAKE = { "CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32->" },
@@ -254,7 +251,7 @@ local G = {
     meterSeen = {},         -- when each game bar last changed
     meterLast = {},
     peekUntil = -1e9,
-    probe = nil,            -- running HUD probe
+    realMs = 0,             -- real time (the HUD runs on it, not on game time)
     soundProbe = nil,       -- running sound probe
     subtitle = nil,
     dead = false,
@@ -567,20 +564,30 @@ local function peekPressed()
     return false
 end
 
+local function wheelOpen()
+    local inp = vise.input
+    if inp.is_down(CONFIG.hudWheelKey) then return true end
+    if inp.pad_is_down then
+        local ok, v = pcall(inp.pad_is_down, CONFIG.hudWheelPad)
+        if ok and v then return true end
+    end
+    return false
+end
+
 local function trackMeter(name, value, eps)
     if value == nil then return end
     local last = G.meterLast[name]
     if last ~= nil and math.abs(value - last) > eps then
-        G.meterSeen[name] = G.nowMs
+        G.meterSeen[name] = G.realMs
     end
     G.meterLast[name] = value
 end
 
 local function meterVisible(name)
     if CONFIG.hudMode == "always" then return true end
-    if G.nowMs < G.peekUntil then return true end
+    if G.realMs < G.peekUntil then return true end
     if CONFIG.hudMode == "never" then return false end
-    return G.nowMs - (G.meterSeen[name] or -1e9) < CONFIG.hudMeterShowSec * 1000
+    return G.realMs - (G.meterSeen[name] or -1e9) < CONFIG.hudMeterShowSec * 1000
 end
 
 local function hudRows()
@@ -589,38 +596,6 @@ local function hudRows()
         if meterVisible(name) then n = n + 1 end
     end
     return n
-end
-
--- HUD probe: tries the game's undocumented HUD meter calls one by one, so the
--- player can tell which one shows something. Results go to vise.log.
-local PROBE_STEPS = {
-    { "notify meter changed 0", function() N("HUD_METER_CHANGED", 0) end },
-    { "notify meter changed 1", function() N("HUD_METER_CHANGED", 1) end },
-    { "notify meter changed 2", function() N("HUD_METER_CHANGED", 2) end },
-    { "notify meter changed 3", function() N("HUD_METER_CHANGED", 3) end },
-    { "notify meter changed 4", function() N("HUD_METER_CHANGED", 4) end },
-    { "signal stamina meter", function() N("HUD_SIGNAL_STAMINA") end },
-}
-for i = 0, 5 do
-    table.insert(PROBE_STEPS, { "item effect meter " .. i .. " ON", function(ped) N("HUD_ITEM_EFFECT_METER", i, true, true) end })
-    table.insert(PROBE_STEPS, { "item effect meter " .. i .. " OFF", function(ped) N("HUD_ITEM_EFFECT_METER", i, false, false) end })
-end
-
-local function runProbe(ped)
-    local P = G.probe
-    if not P or G.nowMs < P.nextAt then return end
-    P.step = P.step + 1
-    local s = PROBE_STEPS[P.step]
-    if not s then
-        G.probe = nil
-        log("HUD PROBE done. Tell which step numbers showed something on screen.")
-        return
-    end
-    log(string.format("HUD PROBE step %d/%d: %s", P.step, #PROBE_STEPS, s[1]))
-    local ok, err = pcall(s[2], ped)
-    if not ok then log("HUD PROBE step " .. P.step .. " error: " .. tostring(err)) end
-    P.text = string.format("HUD PROBE %d/%d: %s", P.step, #PROBE_STEPS, s[1])
-    P.nextAt = G.nowMs + 4000
 end
 
 -- ---------------------------------------------------------------- DEBUG ----
@@ -746,15 +721,6 @@ local function handleKeys(ped)
         nextLanguage()
         say(pick(tr("buzz")))
     end
-    if vise.input.just_pressed("ADD") then
-        if G.probe then
-            G.probe = nil
-            log("HUD PROBE stopped")
-        else
-            G.probe = { step = 0, nextAt = 0 }
-            log("HUD PROBE start: " .. #PROBE_STEPS .. " steps, 4 s each. Watch the HUD.")
-        end
-    end
     if vise.input.just_pressed("MULTIPLY") then
         if G.soundProbe then
             G.soundProbe = nil
@@ -811,11 +777,21 @@ local function tick(dtHost)
         G.nowMs = G.nowMs + dt * 1000
     end
     if dt < 0 or dt > 1 then dt = 0 end -- loads, time skips
+    local realDt = dtHost or 0
+    if realDt < 0 or realDt > 1 then realDt = 0 end
+    G.realMs = G.realMs + realDt * 1000
 
     -- Death: keep the addiction, but do nothing to a dead player.
     local dead = N("IS_PLAYER_DEAD", G.pid) == true
     if dead then
-        if not G.dead then restoreAll() end
+        if not G.dead then
+            restoreAll()
+            -- Dying clears the nicotine you had on you (habit and lungs stay).
+            Core.clearBlood(sim)
+            G.hud = nil
+            G.barAlpha, G.barShown, G.barMax = 0, 0, 0
+            log("player died: nicotine in blood reset")
+        end
         G.dead = true
         G.lastHealth, G.lastFocus = nil, nil
         G.session = nil
@@ -899,7 +875,7 @@ local function tick(dtHost)
     -- ---- cough ----
     if m.coughPerMin > 0 and G.shakeKind ~= "cough" and rand() < m.coughPerMin * dt / 60 then
         log("cough")
-        if CONFIG.coughSound then N("PLAY_PAIN", ped, CONFIG.coughSound, 1.0, false) end
+        if #CONFIG.coughSounds > 0 then N("PLAY_PAIN", ped, pick(CONFIG.coughSounds), 1.0, false) end
         stopShake()
         N("SHAKE", HAND_SHAKE, CONFIG.coughShakeAmplitude)
         G.shakeKind = "cough"
@@ -931,7 +907,6 @@ local function tick(dtHost)
     end
 
     runAutotest(m)
-    runProbe(ped)
     local SP = G.soundProbe
     if SP and G.nowMs >= SP.nextAt then
         SP.n = SP.n + 1
@@ -947,7 +922,11 @@ local function tick(dtHost)
     end
 
     -- ---- which game bars are on screen (for the nicotine bar's row) ----
-    if peekPressed() then G.peekUntil = G.nowMs + CONFIG.hudPeekSec * 1000 end
+    if peekPressed() then G.peekUntil = G.realMs + CONFIG.hudPeekSec * 1000 end
+    if wheelOpen() then
+        G.peekUntil = math.max(G.peekUntil, G.realMs + CONFIG.hudMeterShowSec * 1000)
+    end
+    if aiming or G.focusActive then G.meterSeen.focus = G.realMs end
     trackMeter("health", health, 0.5)
     trackMeter("focus", focus, 0.02)
     trackMeter("stamina", N("STAMINA_GET", ped), 0.02)
@@ -999,7 +978,7 @@ local function tick(dtHost)
         puffs = G.session and G.session.puffs or 0,
         bar = { v = G.barShown, alpha = G.barAlpha, kind = G.barKind, t = G.nowMs, left = left,
             row = G.barRow or 0, rows = rows },
-        probe = (G.probe and G.probe.text) or (G.soundProbe and G.soundProbe.text) or nil,
+        probe = G.soundProbe and G.soundProbe.text or nil,
         subtitle = subtitleSnapshot(),
     }
 end
@@ -1065,7 +1044,6 @@ local function panelLines(h)
     add("NUMPAD5 severe withdrawal  6 overdose", "dim")
     add("NUMPAD7 heavy smoker  8 wrecked lungs", "dim")
     add("NUMPAD9 autotest   0 freeze   HOME smoke   END close", "dim")
-    add("NUMPAD + HUD probe (tries the game's own bars)", "dim")
     add("NUMPAD * sound probe (find a cough sound)", "dim")
     add(string.format("NUMPAD . language: %s%s   (game id %s)", langChoice,
         langChoice == "auto" and (" = " .. langCurrent) or "", tostring(gameLangId)), "dim")

@@ -22,6 +22,7 @@ class Game:
         self.focus_active = False
         self.boosted = False
         self.stamina = 100.0
+        self.dead = False
         self.drunk = 0.0
         self.aiming = False
         self.calls = []
@@ -37,7 +38,7 @@ class Game:
         if name == "PLAYER::GET_PLAYER_INDEX":
             return 0
         if name == "PLAYER::IS_PLAYER_DEAD":
-            return False
+            return self.dead
         if name == "PLAYER::IS_PLAYER_FREE_AIMING":
             return self.aiming
         if name == "MISC::GET_GAME_TIMER":
@@ -471,13 +472,28 @@ def main():
         step(g4, ticks4)
     y1 = amber_y()
     check(y1 is not None and abs(y1 - 59.5) < 1, f"when only stamina shows, it goes under it (y {y1})")
-    # HUD probe runs through its steps without errors.
-    press(g4, ticks4, "END")
-    press(g4, ticks4, "ADD")
-    for _ in range(24 * 40 + 20):
+    for _ in range(100):
         step(g4, ticks4)
-    check(any("HUD PROBE done" in s for s in g4.logs), "HUD probe runs all its steps")
-    check(any(n == "PLAYER::_SET_ITEM_EFFECT_METER_ACTIVE" for n, _ in g4.calls), "HUD probe tries the item effect meter")
+    g4.aiming = True
+    for _ in range(20):
+        step(g4, ticks4)
+    ya = amber_y()
+    check(ya is not None and abs(ya - 59.5) < 1, f"aiming shows Focus, the bar goes under it (y {ya})")
+    g4.aiming = False
+    for _ in range(100):
+        step(g4, ticks4)
+    g4.keys_down.add("TAB")
+    for _ in range(20):
+        step(g4, ticks4)
+    yw = amber_y()
+    check(yw is not None and abs(yw - 119.5) < 1, f"the item wheel shows every bar, the bar goes last (y {yw})")
+    g4.keys_down.discard("TAB")
+    g4.dead = True
+    for _ in range(5):
+        step(g4, ticks4)
+    check(amber_y() is None, "the bar is gone when you die")
+    check(any("nicotine in blood reset" in s for s in g4.logs), "dying resets the nicotine in blood")
+    g4.dead = False
 
     # Spanish game -> Spanish lines.
     g2 = Game()
