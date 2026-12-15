@@ -488,12 +488,36 @@ def main():
     yw = amber_y()
     check(yw is not None and abs(yw - 119.5) < 1, f"the item wheel shows every bar, the bar goes last (y {yw})")
     g4.keys_down.discard("TAB")
+    step(g4, ticks4)
+    step(g4, ticks4)
+    step(g4, ticks4)
+    yr = amber_y()
+    check(yr is not None and yr < 119.5 - 20, f"closing the wheel moves the bar back right away (y {yr})")
     g4.dead = True
     for _ in range(5):
         step(g4, ticks4)
     check(amber_y() is None, "the bar is gone when you die")
     check(any("nicotine in blood reset" in s for s in g4.logs), "dying resets the nicotine in blood")
     g4.dead = False
+
+    # Withdrawal: the empty bar flashes red every now and then.
+    g5 = Game()
+    L5, ticks5, huds5, _ = make_runtime(g5)
+    step(g5, ticks5)
+    press(g5, ticks5, "END")
+    press(g5, ticks5, "NUMPAD5")
+    def red_rects():
+        g5.rects.clear()
+        for h in huds5:
+            h()
+        return [r for r in g5.rects if r[4] > 0.25 and r[5] < r[4] * 0.5 and abs(r[2] - 164) < 1]
+    seen = 0
+    for i in range(700):
+        step(g5, ticks5)
+        if i % 5 == 0 and red_rects():
+            seen += 1
+    check(seen > 0, f"withdrawal flashes the empty bar in red ({seen} frames)")
+    check(not red_rects(), "the red flash goes away between flashes")
 
     # Spanish game -> Spanish lines.
     g2 = Game()
@@ -520,7 +544,7 @@ def main():
     check(storage3.get("language") == "es", f"numpad . cycles the language and saves it ({storage3.get('language')})")
     check(any(any(x in s for x in spanish) for s in g3.logs), "messages switch to the chosen language")
 
-    errors = [s for s in g.logs + g2.logs + g3.logs + g4.logs if "error" in s.lower()]
+    errors = [s for s in g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")
