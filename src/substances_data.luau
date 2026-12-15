@@ -68,7 +68,8 @@ M.substances = {
         -- Gameplay effects. Each is applied with the strength of its stage (0..1).
         effects = {
             buzz = {
-                focusDrainMult = 0.6,   -- Focus drains 40% slower while active (stronger buzz: up to 60%)
+                focusDrainMult = 0.6,         -- Focus drains at 0.6 speed during a normal buzz
+                focusDrainMultStrong = 0.3,   -- ...down to 0.3 with a stacked, strong buzz
             },
             craving = {
                 focusRegen = false,     -- Focus does not fill by itself
@@ -141,6 +142,8 @@ M.lungs = {
     coughPerMinAtMax = 3,
     -- Stamina recharge multiplier at 100 damage (scales from coughFrom).
     staminaRechargeAtMax = 0.55,
+    -- Stamina drains this much faster at 100 damage (scales from coughFrom).
+    staminaDepletionAtMax = 2.5,
     -- Health regen multiplier at 100 damage (scales from healthFrom).
     healthFrom = 60,
     healthRechargeAtMax = 0.5,

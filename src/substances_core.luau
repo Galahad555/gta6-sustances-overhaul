@@ -112,25 +112,27 @@ function Core.debugSet(self, subId, opts)
 end
 
 -- The player takes a product. Returns a small report for messages.
-function Core.use(self, productId)
+-- amount: how much of the product (1 = a whole cigarette, 1/9 = one puff).
+function Core.use(self, productId, amount)
     local p = self.data.products[productId]
+    local k = amount or 1
     if not p then return nil end
     local subId = p.substance
     local def = self.data.substances[subId]
     local s = self.subs[subId]
 
     local eff = Core.effectiveness(self, subId)
-    s.level = s.level + p.dose
-    s.tolerance = clamp(s.tolerance + def.toleranceGainPerDose * (p.toleranceMult or 1), 0, 100)
-    s.dependence = clamp(s.dependence + def.dependenceGainPerDose * (p.dependenceMult or 1), 0, 100)
-    s.doses = s.doses + 1
+    s.level = s.level + p.dose * k
+    s.tolerance = clamp(s.tolerance + def.toleranceGainPerDose * (p.toleranceMult or 1) * k, 0, 100)
+    s.dependence = clamp(s.dependence + def.dependenceGainPerDose * (p.dependenceMult or 1) * k, 0, 100)
+    s.doses = s.doses + k
 
     if p.buzz then
         s.minSinceBuzzDose = 0
-        s.rush = s.rush + p.dose * (p.rushMult or 1)
+        s.rush = s.rush + p.dose * (p.rushMult or 1) * k
     end
     if (p.lungDamage or 0) > 0 then
-        self.lungs = clamp(self.lungs + p.lungDamage, 0, 100)
+        self.lungs = clamp(self.lungs + p.lungDamage * k, 0, 100)
         self.minSinceSmoke = 0
     end
 
@@ -240,6 +242,7 @@ function Core.modifiers(self)
         staminaRechargeMult = 1,
         healthRechargeMult = 1,
         coughPerMin = 0,
+        staminaDepletionMult = 1,
     }
 
     for id in pairs(self.subs) do
@@ -249,7 +252,16 @@ function Core.modifiers(self)
 
         local function apply(fx, t)
             if not fx or t <= 0 then return end
-            if fx.focusDrainMult then m.focusDrainMult = m.focusDrainMult * blend(fx.focusDrainMult, t) end
+            if fx.focusDrainMultStrong then
+                -- Buzz: a flat drain speed while it lasts, faster with more kick.
+                if t > 0.05 then
+                    local extra = clamp((t - 1) / 0.5, 0, 1)
+                    m.focusDrainMult = m.focusDrainMult
+                        * (fx.focusDrainMult + (fx.focusDrainMultStrong - fx.focusDrainMult) * extra)
+                end
+            elseif fx.focusDrainMult then
+                m.focusDrainMult = m.focusDrainMult * blend(fx.focusDrainMult, t)
+            end
             if fx.staminaRechargeMult then m.staminaRechargeMult = m.staminaRechargeMult * blend(fx.staminaRechargeMult, t) end
             if fx.focusRegen == false and t >= 0.25 then m.focusRegen = false end
             if fx.aimTremor then m.aimTremor = m.aimTremor + fx.aimTremor * t end
@@ -268,6 +280,7 @@ function Core.modifiers(self)
         local t = (self.lungs - L.coughFrom) / (100 - L.coughFrom)
         m.coughPerMin = L.coughPerMinAtMax * t
         m.staminaRechargeMult = m.staminaRechargeMult * blend(L.staminaRechargeAtMax, t)
+        m.staminaDepletionMult = blend(L.staminaDepletionAtMax, t)
     end
     if self.lungs > L.healthFrom then
         local t = (self.lungs - L.healthFrom) / (100 - L.healthFrom)

@@ -142,7 +142,7 @@ M.texts = {
 -- Known hashes go here. The mod logs the hash it sees, so players of other
 -- languages can report theirs ("game language id <number>" in vise.log).
 M.byGameLanguageHash = {
-    [-1550563088] = "en",
+    [-1550563088] = "es",  -- seen on a Spanish game
 }
 
 -- Old RAGE eLanguage indexes, in case a build returns those instead.

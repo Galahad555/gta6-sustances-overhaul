@@ -188,7 +188,7 @@ def main():
     for _ in range(5):
         step(g, ticks)
     lost = start_hp - g.health
-    check(any("cigarette (game)" in s for s in g.logs), "detects the game's cigarette")
+    check(any("cigarette finished (game)" in s for s in g.logs), "detects the game's cigarette")
     check(lost <= 5, f"gives back most of the 27 health the puffs took (lost {lost})")
     check(any("health refund works" in s for s in g.logs), "checks that the health refund works")
     check(g.count("0x21568C7116B0B85B") == 0, "never touches the player's Focus boost")
@@ -211,7 +211,7 @@ def main():
             g.health += what
     for _ in range(20):
         step(g, ticks)
-    smokes = sum("cigarette (game)" in s for s in g.logs)
+    smokes = sum("cigarette finished (game)" in s for s in g.logs)
     check(smokes == 2, f"detects a cigarette smoked while walking ({smokes} counted)")
     lost = start_hp - g.health
     check(lost <= 2, f"refunds that one too (net {lost} with +7 regen)")
@@ -220,7 +220,9 @@ def main():
     # out of nowhere bug): 5 puffs, a 12 s pause, 3 more puffs, Focus rise.
     for _ in range(700):
         step(g, ticks)
-    before = sum("cigarette (game)" in s for s in g.logs)
+    g.focus = 10.0
+    step(g, ticks)
+    before = sum("cigarette finished (game)" in s for s in g.logs)
     t0 = g.timer
     events = [(k * 900, -3) for k in range(5)] + [(16000 + k * 900, -3) for k in range(3)] + [(21000, "focus")]
     for at, what in events:
@@ -232,9 +234,28 @@ def main():
             g.health += what
     for _ in range(100):
         step(g, ticks)
-    after = sum("cigarette (game)" in s for s in g.logs)
+    after = sum("cigarette finished (game)" in s for s in g.logs)
     check(after - before == 1, f"a cigarette with a long pause is counted once ({after - before})")
     for _ in range(700):
+        step(g, ticks)
+
+    # Two cigarettes back to back: both count.
+    before = sum("cigarette finished" in s for s in g.logs)
+    for _ in range(2):
+        g.focus = 10.0
+        step(g, ticks)
+        for _ in range(9):
+            g.health -= 3
+            for _ in range(9):
+                step(g, ticks)
+        for _ in range(40):
+            step(g, ticks)
+        g.focus += 5
+        for _ in range(5):
+            step(g, ticks)
+    after = sum("cigarette finished" in s for s in g.logs)
+    check(after - before == 2, f"two cigarettes in a row both count ({after - before})")
+    for _ in range(1300):
         step(g, ticks)
 
     # Real damage is never refunded.
@@ -244,17 +265,19 @@ def main():
         step(g, ticks)
     check(g.health == hp - 40, "does not refund real damage")
 
-    # A short chain of small drops that is not a cigarette is taken back.
+    # A couple of puffs and then put it out: the nicotine counts, no "finished".
     step(g, ticks)
     hp = g.health
     for _ in range(3):
         g.health -= 3
         for _ in range(8):
             step(g, ticks)
-    for _ in range(110):
+    for _ in range(1300):
         step(g, ticks)
-    check(g.health == hp - 9, f"takes back refunds when it was not a cigarette ({hp - g.health} lost)")
-    check(sum("cigarette (game)" in s for s in g.logs) == 3, "a short chain is not counted")
+    check(hp - g.health <= 2, f"puffs give back most of their health ({hp - g.health} lost of 9)")
+    check(sum("cigarette finished" in s for s in g.logs) == 5, "3 puffs alone do not count as a finished cigarette")
+    check(any("puff 3 (" in s for s in g.logs[-200:]), "each puff is counted")
+    check(any("left unfinished after 3 puffs" in s for s in g.logs), "notices the cigarette was put out")
 
     # THE main feature: while buzzed, Focus drains slower when you use it.
     press(g, ticks, "HOME")
@@ -263,7 +286,7 @@ def main():
     g.focus = 20.0
     step(g, ticks)
     lost = use_focus(g, ticks, 0.5, 10)
-    check(1.5 < lost < 4.5, f"Focus drains slower while buzzing (lost {lost:.2f} of 5.0)")
+    check(1.2 < lost < 3.6, f"Focus drains slower while buzzing (lost {lost:.2f} of 5.0)")
 
     # Natural refill is untouched while buzzed.
     start = g.focus
@@ -274,7 +297,7 @@ def main():
 
     for _ in range(50):
         step(g, ticks)
-    check(sum("cigarette (game)" in s for s in g.logs) == 3, "counts each game cigarette only once")
+    check(sum("cigarette finished" in s for s in g.logs) == 5, "counts each game cigarette only once")
 
     # The player's own boost turns on (bigger bar): the mod follows it.
     g.boosted = True
@@ -404,15 +427,9 @@ def main():
         amber = [r for r in g4.rects if abs(r[4] - 238 / 255) < 0.01 and r[7] > 0.3]
         return max((r[2] for r in amber), default=0)
 
-    full = 0.105 * 1920
+    full = 167 - 3
     check(amber_width() == 0, "no nicotine bar before smoking")
-    for _ in range(3):
-        g4.health -= 3
-        for _ in range(8):
-            step(g4, ticks4)
-    w_fill = amber_width()
-    check(0 < w_fill < full * 0.6, f"bar fills while smoking ({w_fill:.0f}px of {full:.0f})")
-    for _ in range(6):
+    for _ in range(9):
         g4.health -= 3
         for _ in range(8):
             step(g4, ticks4)
@@ -441,19 +458,19 @@ def main():
     for _ in range(80):  # 8 s: nothing changing, no game bar on screen
         step(g4, ticks4)
     y0 = amber_y()
-    check(y0 is not None and abs(y0 - 0.05 * 1080) < 1, f"alone on screen it takes the first row (y {y0})")
+    check(y0 is not None and abs(y0 - 29.5) < 1, f"alone on screen it takes the first row (y {y0})")
     press(g4, ticks4, "DOWN")
     for _ in range(20):
         step(g4, ticks4)
     y3 = amber_y()
-    check(y3 is not None and abs(y3 - (0.05 * 1080 + 3 * 14)) < 1, f"after pressing down it moves under the 3 game bars (y {y3})")
+    check(y3 is not None and abs(y3 - 119.5) < 1, f"after pressing down it moves under the 3 game bars (y {y3})")
     for _ in range(100):
         step(g4, ticks4)
     g4.stamina -= 5
     for _ in range(20):
         step(g4, ticks4)
     y1 = amber_y()
-    check(y1 is not None and abs(y1 - (0.05 * 1080 + 14)) < 1, f"when only stamina shows, it goes under it (y {y1})")
+    check(y1 is not None and abs(y1 - 59.5) < 1, f"when only stamina shows, it goes under it (y {y1})")
     # HUD probe runs through its steps without errors.
     press(g4, ticks4, "END")
     press(g4, ticks4, "ADD")
@@ -465,11 +482,16 @@ def main():
     # Spanish game -> Spanish lines.
     g2 = Game()
     g2.language = 4
-    L2, ticks2, _, _ = make_runtime(g2)
+    L2, ticks2, huds2, _ = make_runtime(g2)
     step(g2, ticks2)
     press(g2, ticks2, "HOME")
     spanish = ("Ahh... qué bien que pega.", "Uff, lo necesitaba.")
     check(any(any(x in s for x in spanish) for s in g2.logs), "uses the game's language (Spanish)")
+    texts = []
+    L2.globals().vise.ui.draw_text = lambda *args: texts.append(args)
+    for h in huds2:
+        h()
+    check(any(any(x in str(t[2]) for x in spanish) and t[1] > 900 for t in texts), "messages show as subtitles at the bottom")
 
     # The player can pick the language in the panel (numpad "."), and it is saved.
     g3 = Game()

@@ -1,5 +1,5 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v1.3: cigarettes
+-- Substances Overhaul (GTA VI, VISE Luau) - v1.4: cigarettes
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
 --   * Buzz: Focus drains slower while you use it. The more nicotine you have
@@ -25,6 +25,7 @@
 --     NUMPAD0      freeze/unfreeze the addiction clock
 --     DECIMAL      change the language of the messages (numpad "." key)
 --     ADD          HUD probe: tries the game's own HUD meters (numpad "+")
+--     MULTIPLY     sound probe: plays the game's pain sounds to find a cough (numpad "*")
 -- ============================================================================
 
 -- ---------------------------------------------------------------- CONFIG ----
@@ -39,6 +40,12 @@ local CONFIG = {
     showHud = true,          -- small status label
     showDebugAtStart = false,
     messages = true,         -- character thoughts on screen
+    messageStyle = "subtitle", -- "subtitle" (bottom centre) or "notice" (the game's side notices)
+    subtitleSec = 4,
+    subtitleY = 0.86,        -- fraction of screen height
+    -- Cough sound: a number from the sound probe (numpad * in the debug
+    -- panel) that sounds like a cough. nil = silent cough (camera shake only).
+    coughSound = nil,
     verboseLog = true,       -- detailed lines in vise.log (stage changes, status)
     statusLogSec = 10,       -- status line every N seconds while something is going on
 
@@ -50,12 +57,11 @@ local CONFIG = {
     -- drops (puffs). The game takes 3 health per puff, with pauses of up to a
     -- few seconds (longer if you walk), and raises Focus at the end.
     autoDetect = true,
-    puffMaxDrop = 6,         -- a puff costs at most this much health
-    sessionGapMs = 9000,     -- no puff for this long = the session is over
-    liveRefundFrom = 2,      -- start giving health back from this puff on
-    puffsToConfirm = 5,      -- without a Focus rise, this many puffs = a cigarette
-    detectFocusRise = 0.5,   -- a Focus rise during a session confirms it
-    detectCooldownMs = 60000, -- one cigarette is counted once: nothing else counts for 60 s
+    puffsPerCigarette = 9,   -- a whole cigarette in the game
+    puffDropMin = 2,         -- a puff costs 3 health (2..4 allows a regen tick in between)
+    puffDropMax = 4,
+    detectFocusRise = 0.5,   -- the game raises Focus when you finish the cigarette
+    cigaretteIdleMs = 120000, -- no puff for 2 min = you put it out
 
     -- Shaky hands (camera shake amplitude) at full withdrawal.
     tremorIdleAmplitude = 0.3,  -- always, while walking around
@@ -75,16 +81,20 @@ local CONFIG = {
     hudPeekPad = "DPAD_DOWN",    -- pad: D-pad down
     hudPeekSec = 6,              -- how long the game keeps it after the press
     hudMeterShowSec = 4,         -- how long a bar stays after its value changes
-    hudOrder = { "health", "focus", "stamina" },  -- the game's rows, top to bottom
-    barX = 0.016,            -- left edge (fraction of screen width)
-    barY = 0.050,            -- top of the FIRST row (fraction of screen height)
-    barRowStep = 14,         -- pixels between rows at 1080p
-    barWidth = 0.105,        -- fraction of screen width
-    barHeight = 6,           -- pixels at 1080p (scales with resolution)
-    barIcon = true,          -- tiny cigarette to the left of the bar
-    barColor = { 238, 176, 84 },     -- ember amber
-    barFillAlpha = 0.6,               -- while you are still smoking
-    barOverdoseColor = { 200, 90, 70 },
+    hudOrder = { "health", "stamina", "focus" },  -- the game's rows, top to bottom
+    -- Sizes in pixels at 1080p (they scale with the screen height), measured
+    -- on the game's own bars.
+    barX = 63,               -- left edge of the bars
+    barY = 28,               -- top of the FIRST row
+    barRowStep = 30,         -- from one row to the next
+    barWidth = 167,          -- a full bar
+    barHeight = 15,          -- including the dark outline
+    barOutline = 1.5,
+    barIcon = true,          -- the round icon on the left, like the game's
+    barIconX = 45,           -- icon centre
+    barIconSize = 24,
+    barColor = { 240, 184, 104 },     -- ember amber, in the game's pastel style
+    barOverdoseColor = { 226, 120, 110 },
     barBlinkBelow = 0.15,
 
     autoTestStepSec = 10,
@@ -97,7 +107,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.3"
+local VERSION = "1.4"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -116,6 +126,8 @@ local NAT = {
     FOCUS_SET = { "0x74C5D2DAF356C98E", "h,i32,f32->" },          -- FRACTION 0..1 of the bar
     FOCUS_ACTIVE = { "PLAYER::IS_SPECIAL_ABILITY_ACTIVE", "h,i32->b" },
     STAMINA_GET = { "PED::_GET_PED_STAMINA", "h->f32" },
+    STAMINA_DEPLETION = { "PED::_SET_STAMINA_DEPLETION_MULTIPLIER", "h,f32->" },
+    PLAY_PAIN = { "AUDIO::PLAY_PAIN", "h,i32,f32,b->" },
     -- Undocumented HUD calls, only used by the HUD probe in the debug panel.
     HUD_METER_CHANGED = { "HUD::_NOTIFY_HUD_METER_CHANGED", "i32->" },
     HUD_SIGNAL_STAMINA = { "HUD::_SIGNAL_STAMINA_HUD_METER", "->" },
@@ -202,7 +214,9 @@ local G = {
     focusActive = false,
     nowMs = 0,
     tLastSmoke = -1e9,
-    session = nil,          -- current smoking session (see trackPuffs)
+    session = nil,          -- cigarette being smoked (see trackPuffs)
+    refundDebt = 0,         -- health still to give back (fractions)
+    cigarettes = 0,         -- whole cigarettes finished this session of play
     tFocusRise = -1e9,
     -- what works in this game build (learned while playing)
     healthSetWorks = nil,   -- nil = unknown, true/false after the first try
@@ -235,6 +249,8 @@ local G = {
     meterLast = {},
     peekUntil = -1e9,
     probe = nil,            -- running HUD probe
+    soundProbe = nil,       -- running sound probe
+    subtitle = nil,
     dead = false,
 }
 
@@ -242,7 +258,9 @@ local G = {
 local function say(text)
     log(text)
     if not CONFIG.messages then return end
-    if vise.gameui and vise.gameui.available and vise.gameui.available() then
+    if CONFIG.messageStyle == "subtitle" then
+        G.subtitle = { text = text, untilMs = G.nowMs + CONFIG.subtitleSec * 1000 }
+    elseif vise.gameui and vise.gameui.available and vise.gameui.available() then
         pcall(vise.gameui.notice, "tip", nil, text, nil, 4)
     end
 end
@@ -342,86 +360,90 @@ local function setFocus(ped, points)
 end
 
 -- ---------------------------------------------------------------- SMOKE ----
-local function onSmoke(source)
-    local before = Core.status(sim, "nicotine")
-    local r = Core.use(sim, "cigarette")
-    G.tLastSmoke = G.nowMs
-    log(string.format("cigarette (%s): effect %.0f%%, nicotine %.0f -> %.0f",
-        source, r.effectiveness * 100, before.level, Core.status(sim, "nicotine").level))
-    if r.overdose then
+local function smokeMessage(beforeStage, effectiveness)
+    local st = Core.status(sim, "nicotine")
+    if st.stage == "overdose" then
         say(pick(tr("overdose")))
-    elseif before.stage == "withdrawal" or before.stage == "craving" then
+    elseif beforeStage == "withdrawal" or beforeStage == "craving" then
         say(pick(tr("relief")))
-    elseif r.effectiveness < 0.55 then
+    elseif effectiveness < 0.55 then
         say(pick(tr("buzzWeak")))
     else
         say(pick(tr("buzz")))
     end
     G.msgCooldown = 20
+end
+
+-- HOME key: a whole "test" cigarette at once.
+local function onSmoke(source)
+    local before = Core.status(sim, "nicotine")
+    local r = Core.use(sim, "cigarette")
+    G.tLastSmoke = G.nowMs
+    G.cigarettes = G.cigarettes + 1
+    log(string.format("cigarette (%s): effect %.0f%%, nicotine %.0f -> %.0f",
+        source, r.effectiveness * 100, before.level, Core.status(sim, "nicotine").level))
+    smokeMessage(before.stage, r.effectiveness)
     vise.events.emit("substances:used", { product = "cigarette", effectiveness = r.effectiveness })
 end
 
--- A smoking session: { start, lastPuff, puffs, lost, refunded }.
-local function refundSession(ped, S)
-    local due = math.floor(S.lost * CONFIG.vanillaHealthRefund + 0.5)
-    local owed = due - S.refunded
-    if owed > 0 then
-        giveHealth(ped, owed)
-        S.refunded = due
+-- The game's cigarette: every puff costs 3 health. Each puff is 1/9 of a
+-- cigarette: its nicotine, kick, tolerance, dependence and lung damage count
+-- right away, and most of its health comes back. The game raises Focus when
+-- you finish the whole cigarette: that is when we say something.
+local function onPuff(ped, drop)
+    local before = Core.status(sim, "nicotine")
+    local S = G.session
+    if not S then
+        S = { start = G.nowMs, puffs = 0, lastPuff = G.nowMs, startStage = before.stage,
+            effectiveness = before.effectiveness }
+        G.session = S
     end
+    S.puffs = S.puffs + 1
+    S.lastPuff = G.nowMs
+    Core.use(sim, "cigarette", 1 / CONFIG.puffsPerCigarette)
+    G.tLastSmoke = G.nowMs
+    -- give back most of the health, carrying the fractions over
+    G.refundDebt = G.refundDebt + drop * CONFIG.vanillaHealthRefund
+    local give = math.floor(G.refundDebt)
+    if give > 0 then
+        G.refundDebt = G.refundDebt - give
+        giveHealth(ped, give)
+    end
+    local st = Core.status(sim, "nicotine")
+    log(string.format("puff %d (-%d health): nicotine %.0f, kick %.0f (needs %.0f), stage %s",
+        S.puffs, drop, st.level, st.rush, st.kickNeeded, st.stage))
 end
 
-local function closeSession(ped, confirmed)
-    local S = G.session
+local function finishCigarette(S, how)
     G.session = nil
-    if not S then return end
-    if confirmed then
-        refundSession(ped, S)
-        log(string.format("smoking session: %d puffs, -%d health, %d given back", S.puffs, S.lost, S.refunded))
-        if G.nowMs - G.tLastSmoke >= CONFIG.detectCooldownMs then
-            onSmoke("game")
-        end
-    elseif S.refunded > 0 then
-        -- Not a cigarette after all: take back what we gave.
-        local hp = N("GET_ENTITY_HEALTH", ped)
-        if hp then
-            local v = math.max(1, hp - S.refunded)
-            N("SET_ENTITY_HEALTH", ped, v, NULL_U64, NULL_U64, false, false)
-            G.lastHealth = v
-        end
-        log("small damage was not a cigarette (" .. S.puffs .. " drops)")
-    end
+    G.cigarettes = G.cigarettes + 1
+    log(string.format("cigarette finished (%s): %d puffs", how, S.puffs))
+    smokeMessage(S.startStage, S.effectiveness)
+    vise.events.emit("substances:used", { product = "cigarette", effectiveness = S.effectiveness })
 end
 
 -- Called every tick with the current health.
 local function trackPuffs(ped, health)
     if not health or not G.lastHealth then return end
     local drop = G.lastHealth - health
-
-    if drop > 0 and drop <= CONFIG.puffMaxDrop then
-        local S = G.session
-        if not S then
-            S = { start = G.nowMs, lastPuff = G.nowMs, puffs = 0, lost = 0, refunded = 0 }
-            G.session = S
-        end
-        S.puffs = S.puffs + 1
-        S.lost = S.lost + drop
-        S.lastPuff = G.nowMs
-        if S.puffs >= CONFIG.liveRefundFrom then
-            refundSession(ped, S)
-        end
-    elseif drop > CONFIG.puffMaxDrop and G.session then
-        -- Real damage (shot, fall...) interrupts: close what we have.
-        closeSession(ped, G.session.puffs >= CONFIG.puffsToConfirm)
-        return
+    if drop >= CONFIG.puffDropMin and drop <= CONFIG.puffDropMax then
+        onPuff(ped, drop)
     end
-
     local S = G.session
     if not S then return end
-    if G.tFocusRise >= S.start and S.puffs >= 2 then
-        closeSession(ped, true)
-    elseif G.nowMs - S.lastPuff >= CONFIG.sessionGapMs then
-        closeSession(ped, S.puffs >= CONFIG.puffsToConfirm)
+    if G.tFocusRise > S.lastPuff and S.puffs >= 2 then
+        finishCigarette(S, "game")
+    elseif S.puffs >= CONFIG.puffsPerCigarette and G.nowMs - S.lastPuff >= 8000 then
+        finishCigarette(S, "all puffs")
+    elseif G.nowMs - S.lastPuff >= CONFIG.cigaretteIdleMs then
+        -- No Focus rise (for example the bar was already full): most of a
+        -- cigarette still counts as one.
+        if S.puffs >= CONFIG.puffsPerCigarette - 3 then
+            finishCigarette(S, "idle")
+        else
+            log(string.format("cigarette left unfinished after %d puffs", S.puffs))
+            G.session = nil
+        end
     end
 end
 
@@ -500,6 +522,7 @@ local function restoreAll()
             N("DRUNK_AUDIO", G.ped, false)
         end
         N("STAMINA_RECHARGE", G.ped, 1.0)
+        N("STAMINA_DEPLETION", G.ped, 1.0)
         N("HEALTH_RECHARGE", G.ped, 1.0)
     end
     G.drunkOurs = 0
@@ -717,10 +740,30 @@ local function handleKeys(ped)
             log("HUD PROBE start: " .. #PROBE_STEPS .. " steps, 4 s each. Watch the HUD.")
         end
     end
+    if vise.input.just_pressed("MULTIPLY") then
+        if G.soundProbe then
+            G.soundProbe = nil
+            log("SOUND PROBE stopped")
+        else
+            G.soundProbe = { n = -1, nextAt = 0 }
+            log("SOUND PROBE start: pain sounds 0..40, 2.5 s each. Note the number that sounds like a cough.")
+        end
+    end
     if vise.input.just_pressed("NUMPAD0") and not G.autotest then
         G.frozen = not G.frozen
         log("addiction clock " .. (G.frozen and "frozen" or "running"))
     end
+end
+
+local function subtitleSnapshot()
+    local sub = G.subtitle
+    if not sub then return nil end
+    local left = sub.untilMs - G.nowMs
+    if left <= 0 then
+        G.subtitle = nil
+        return nil
+    end
+    return { text = sub.text, alpha = math.min(1, left / 400) }
 end
 
 -- ----------------------------------------------------------------- TICK ----
@@ -817,6 +860,7 @@ local function tick(dtHost)
     -- ---- stamina and health regen ----
     setIfChanged("stamRe", m.staminaRechargeMult, 0.02, function(v) N("STAMINA_RECHARGE", ped, v) end)
     setIfChanged("hpRe", m.healthRechargeMult, 0.02, function(v) N("HEALTH_RECHARGE", ped, v) end)
+    setIfChanged("stamDep", m.staminaDepletionMult, 0.02, function(v) N("STAMINA_DEPLETION", ped, v) end)
 
     -- ---- drunk walk (overdose) ----
     applyDrunk(ped, m.dizziness * CONFIG.drunkMax)
@@ -839,7 +883,8 @@ local function tick(dtHost)
 
     -- ---- cough ----
     if m.coughPerMin > 0 and G.shakeKind ~= "cough" and rand() < m.coughPerMin * dt / 60 then
-        say(tr("cough"))
+        log("cough")
+        if CONFIG.coughSound then N("PLAY_PAIN", ped, CONFIG.coughSound, 1.0, false) end
         stopShake()
         N("SHAKE", HAND_SHAKE, CONFIG.coughShakeAmplitude)
         G.shakeKind = "cough"
@@ -872,6 +917,19 @@ local function tick(dtHost)
 
     runAutotest(m)
     runProbe(ped)
+    local SP = G.soundProbe
+    if SP and G.nowMs >= SP.nextAt then
+        SP.n = SP.n + 1
+        if SP.n > 40 then
+            G.soundProbe = nil
+            log("SOUND PROBE done")
+        else
+            N("PLAY_PAIN", ped, SP.n, 1.0, false)
+            SP.text = "SOUND PROBE: " .. SP.n .. " / 40  (numpad * stops)"
+            log("SOUND PROBE " .. SP.n)
+            SP.nextAt = G.nowMs + 2500
+        end
+    end
 
     -- ---- which game bars are on screen (for the nicotine bar's row) ----
     if peekPressed() then G.peekUntil = G.nowMs + CONFIG.hudPeekSec * 1000 end
@@ -895,16 +953,9 @@ local function tick(dtHost)
     end
     local target, visible = 0, false
     local buzzFrac = G.barMax > 0 and left / G.barMax or 0
-    local fillFrac = 0
-    if G.session and G.session.puffs >= 2 then
-        fillFrac = math.min(G.session.puffs / 8, 1)
-    end
-    if buzzFrac > 0 and buzzFrac >= fillFrac then
+    if buzzFrac > 0 then
         target, visible = buzzFrac, true
         G.barKind = st.stage == "overdose" and "overdose" or "buzz"
-    elseif fillFrac > 0 then
-        target, visible = fillFrac, true
-        G.barKind = "fill"
     end
     local rows = hudRows()
     if G.barRow == nil or not visible and G.barAlpha <= 0 then
@@ -933,7 +984,8 @@ local function tick(dtHost)
         puffs = G.session and G.session.puffs or 0,
         bar = { v = G.barShown, alpha = G.barAlpha, kind = G.barKind, t = G.nowMs, left = left,
             row = G.barRow or 0, rows = rows },
-        probe = G.probe and G.probe.text or nil,
+        probe = (G.probe and G.probe.text) or (G.soundProbe and G.soundProbe.text) or nil,
+        subtitle = subtitleSnapshot(),
     }
 end
 
@@ -979,7 +1031,7 @@ local function panelLines(h)
     add(string.format("Tolerance           %.0f/100 (a cig works %s)", st.tolerance, pct(st.effectiveness)))
     add(string.format("Dependence          %.0f/100", st.dependence))
     add(string.format("Lung damage         %.0f/100", h.lungs))
-    add(string.format("Cigarettes smoked   %d%s", h.doses, h.puffs > 0 and ("  (puffs now: " .. h.puffs .. ")") or ""))
+    add(string.format("Cigarettes smoked   %.1f%s", h.doses, h.puffs > 0 and ("  (puffs now: " .. h.puffs .. ")") or ""))
     add("EFFECTS NOW", "head")
     add(string.format("Focus drain speed   x%.2f   refills by itself: %s", m.focusDrainMult, m.focusRegen and "yes" or "NO"))
     add(string.format("High strength       %s   (kick %.0f, needs %.0f)", pct(st.buzz), st.rush, st.kickNeeded))
@@ -989,7 +1041,7 @@ local function panelLines(h)
     add(string.format("Shaking hands       %s%s", pct(m.aimTremor), h.aiming and "  (aiming)" or ""))
     add(string.format("Drunk walk          %s", pct(m.dizziness)))
     add(string.format("Coughs per minute   %.1f", m.coughPerMin))
-    add(string.format("Stamina regen       x%.2f   health regen x%.2f", m.staminaRechargeMult, m.healthRechargeMult))
+    add(string.format("Stamina regen       x%.2f   use x%.2f   health regen x%.2f", m.staminaRechargeMult, m.staminaDepletionMult, m.healthRechargeMult))
     add("DOES IT WORK IN YOUR GAME?", "head")
     add("Health refund: " .. yesNo(G.healthSetWorks) .. "   Focus control: " .. yesNo(G.focusWritesOk))
     add("Drunk walk: " .. yesNo(G.drunkWorks))
@@ -999,6 +1051,7 @@ local function panelLines(h)
     add("NUMPAD7 heavy smoker  8 wrecked lungs", "dim")
     add("NUMPAD9 autotest   0 freeze   HOME smoke   END close", "dim")
     add("NUMPAD + HUD probe (tries the game's own bars)", "dim")
+    add("NUMPAD * sound probe (find a cough sound)", "dim")
     add(string.format("NUMPAD . language: %s%s   (game id %s)", langChoice,
         langChoice == "auto" and (" = " .. langCurrent) or "", tostring(gameLangId)), "dim")
     return L
@@ -1007,29 +1060,50 @@ end
 local function drawNicotineBar(b, w, hgt)
     if not CONFIG.bar or not b or b.alpha <= 0.01 then return end
     local s = hgt / 1080
-    local bh = math.max(2, CONFIG.barHeight * s)
-    local x = CONFIG.barX * w
-    local y = CONFIG.barY * hgt + b.row * CONFIG.barRowStep * s
-    local bw = CONFIG.barWidth * w
+    local x = CONFIG.barX * s
+    local y = (CONFIG.barY + b.row * CONFIG.barRowStep) * s
+    local bw, bh = CONFIG.barWidth * s, CONFIG.barHeight * s
+    local o = math.max(1, CONFIG.barOutline * s)
     local c = b.kind == "overdose" and CONFIG.barOverdoseColor or CONFIG.barColor
     local r, g, bl = c[1] / 255, c[2] / 255, c[3] / 255
     local a = b.alpha
-    local fa = a * (b.kind == "fill" and CONFIG.barFillAlpha or 1)
-    if b.kind ~= "fill" and b.v < CONFIG.barBlinkBelow then
-        fa = fa * (0.65 + 0.35 * math.cos(b.t / 1000 * math.pi * 4))
+    local fa = a
+    if b.v < CONFIG.barBlinkBelow then
+        fa = a * (0.65 + 0.35 * math.cos(b.t / 1000 * math.pi * 4))
     end
     if CONFIG.barIcon then
-        local iw, ih = 12 * s, math.max(2, 3 * s)
-        local iy = y + (bh - ih) / 2
-        local ix = x - iw - 6 * s
-        vise.ui.draw_rect(ix, iy, iw * 0.75, ih, 0.95, 0.93, 0.88, a * 0.9)
-        vise.ui.draw_rect(ix + iw * 0.75, iy, iw * 0.25, ih, r, g, bl, fa)
+        -- dark round badge with a small cigarette, like the game's icons
+        local d = CONFIG.barIconSize * s
+        local cx, cy = CONFIG.barIconX * s, y + bh / 2
+        vise.ui.draw_rect(cx - d / 2, cy - d / 2, d, d, 0.22, 0.22, 0.25, a * 0.85, d / 2)
+        local iw, ih = d * 0.58, math.max(2, d * 0.17)
+        local ix, iy = cx - iw / 2, cy - ih / 2
+        vise.ui.draw_rect(ix, iy, iw * 0.72, ih, 0.97, 0.95, 0.92, a)
+        vise.ui.draw_rect(ix + iw * 0.72, iy, iw * 0.28, ih, r, g, bl, fa)
     end
-    vise.ui.draw_rect(x, y, bw, bh, 0, 0, 0, a * 0.45)
-    vise.ui.draw_rect(x, y, bw, bh, r, g, bl, a * 0.25)
+    -- outline, empty part (the colour, darker), then the filled part
+    vise.ui.draw_rect(x, y, bw, bh, 0.12, 0.12, 0.17, a * 0.9)
+    vise.ui.draw_rect(x + o, y + o, bw - 2 * o, bh - 2 * o, r * 0.5, g * 0.45, bl * 0.5, a * 0.85)
     if b.v > 0.002 then
-        vise.ui.draw_rect(x, y, bw * math.min(b.v, 1), bh, r, g, bl, fa)
+        vise.ui.draw_rect(x + o, y + o, (bw - 2 * o) * math.min(b.v, 1), bh - 2 * o, r, g, bl, fa)
     end
+end
+
+local function drawSubtitle(sub, w, hgt)
+    if not sub then return end
+    local tw = 0
+    if vise.ui.measure_text then
+        local ok, mw = pcall(vise.ui.measure_text, sub.text)
+        if ok and type(mw) == "number" then tw = mw end
+    end
+    if tw <= 0 then tw = #sub.text * 9 end
+    local x = (w - tw) / 2
+    local y = hgt * CONFIG.subtitleY
+    local a = sub.alpha
+    for _, d in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { 1, 1 } }) do
+        vise.ui.draw_text(x + d[1] * 1.5, y + d[2] * 1.5, sub.text, 0, 0, 0, a * 0.8)
+    end
+    vise.ui.draw_text(x, y, sub.text, 1, 1, 1, a)
 end
 
 if vise.ui and vise.ui.on_hud then
@@ -1039,6 +1113,7 @@ if vise.ui and vise.ui.on_hud then
         local w, hgt = vise.ui.viewport_size()
         if not w or w <= 0 then return end
         drawNicotineBar(h.bar, w, hgt)
+        drawSubtitle(h.subtitle, w, hgt)
         if h.probe then
             vise.ui.draw_rect(w * 0.5 - 260, hgt * 0.12 - 6, 520, 30, 0, 0, 0, 0.7, 4)
             vise.ui.draw_text(w * 0.5 - 250, hgt * 0.12, h.probe, 1, 0.85, 0.4, 1)
