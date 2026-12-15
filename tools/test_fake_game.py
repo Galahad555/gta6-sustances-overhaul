@@ -24,6 +24,7 @@ class Game:
         self.drunk = 0.0
         self.aiming = False
         self.calls = []
+        self.rects = []
         self.logs = []
         self.keys_pressed = set()
         self.keys_down = set()
@@ -118,7 +119,7 @@ def make_runtime(game):
     ui = L.eval("{}")
     ui.on_hud = lambda f: huds.append(f)
     ui.viewport_size = lambda: (1920, 1080)
-    ui.draw_rect = lambda *a: None
+    ui.draw_rect = lambda *a: game.rects.append(a)
     ui.draw_text = lambda *a: None
     vise.ui = ui
     G.vise = vise
@@ -386,6 +387,44 @@ def main():
     for _ in range(20):
         step(g, ticks, 1000)
     check("state" in storage, "saves progress with vise.storage")
+
+    # Nicotine bar: shows while smoking and during the buzz, then disappears.
+    g4 = Game()
+    L4, ticks4, huds4, _ = make_runtime(g4)
+    for _ in range(20):
+        step(g4, ticks4)
+
+    def amber_width():
+        g4.rects.clear()
+        for h in huds4:
+            h()
+        amber = [r for r in g4.rects if abs(r[4] - 238 / 255) < 0.01 and r[7] > 0.3]
+        return max((r[2] for r in amber), default=0)
+
+    full = 0.105 * 1920
+    check(amber_width() == 0, "no nicotine bar before smoking")
+    for _ in range(3):
+        g4.health -= 3
+        for _ in range(8):
+            step(g4, ticks4)
+    w_fill = amber_width()
+    check(0 < w_fill < full * 0.6, f"bar fills while smoking ({w_fill:.0f}px of {full:.0f})")
+    for _ in range(6):
+        g4.health -= 3
+        for _ in range(8):
+            step(g4, ticks4)
+    g4.focus += 5
+    for _ in range(30):
+        step(g4, ticks4)
+    w_full = amber_width()
+    check(w_full > full * 0.9, f"bar is full when the cigarette ends ({w_full:.0f}px)")
+    for _ in range(90):
+        step(g4, ticks4, 1000)
+    w_mid = amber_width()
+    check(0 < w_mid < w_full * 0.7, f"bar drains during the buzz ({w_mid:.0f}px after 1.5 min)")
+    for _ in range(240):
+        step(g4, ticks4, 1000)
+    check(amber_width() == 0, "bar disappears when the buzz is over")
 
     # Spanish game -> Spanish lines.
     g2 = Game()

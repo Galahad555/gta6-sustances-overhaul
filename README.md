@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 1.1 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 1.2 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
 
 ## Why
 
@@ -17,6 +17,7 @@ In the base game a cigarette gives you a little Focus and takes a little health.
   - **Withdrawal:** Focus drains up to twice as fast, your hands shake all the time (more when aiming) and stamina recharges slower.
 - **Chain smoking** (3 or more in a row): you walk like a drunk and the camera sways, plus a light tremor.
 - **Lungs:** damage builds up over time. It causes coughing, slower stamina recharge and slower health regen.
+- **Nicotine bar:** a thin amber bar under the game's own bars shows how much buzz you have left. It fills while you smoke, drains during the buzz and disappears at zero. Position, size and colour are in `CONFIG`.
 - The game's immediate health loss is cut to 15%. The real cost is the long-term damage.
 
 You smoke with the game's own inventory cigarette. Each puff costs 3 health in the base game; the mod recognises that smoking session (even with pauses while you walk), gives most of that health back while you smoke, and counts the cigarette when the game raises your Focus at the end. Any other damage is never refunded. The health cost shown in the inventory is still the game's own number.
@@ -26,7 +27,7 @@ You smoke with the game's own inventory cigarette. Each puff costs 3 health in t
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.1 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.2 loaded`.
 
 ## Keys
 

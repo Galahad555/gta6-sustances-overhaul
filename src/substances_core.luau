@@ -88,6 +88,16 @@ function Core.kickNeeded(self, subId)
     return def.buzzKickAt + (def.buzzKickAtMaxTol - def.buzzKickAt) * tol
 end
 
+-- Seconds of buzz left (0 = none). The kick halves every rushHalfLifeMin, and
+-- the buzz counts while it is a little above the kick you need.
+function Core.buzzSecondsLeft(self, subId)
+    local def = self.data.substances[subId]
+    local s = self.subs[subId]
+    local need = Core.kickNeeded(self, subId) + 0.05 * def.buzzFullAbove
+    if s.rush <= need then return 0 end
+    return def.rushHalfLifeMin * 60 * math.log(s.rush / need) / math.log(2)
+end
+
 -- Debug: put a substance straight into a given state.
 -- opts = { level, tolerance, dependence, lungs, rush }
 function Core.debugSet(self, subId, opts)
