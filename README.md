@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 0.3 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 0.4 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
 
 ## Why
 
@@ -10,11 +10,12 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 
 ## What it does
 
-- **Buzz (2 min):** Focus drains 40% slower and boosted Focus turns on.
+- **Buzz (2 min):** while you use Focus it drains up to 40% slower, and boosted Focus (a bigger bar) turns on. The game's own Focus gain at the end of a cigarette stays as it is.
 - **Tolerance:** each cigarette works a little less, down to 30% of the effect if you smoke a lot.
 - **Dependence:** smoke often and your body starts asking for it.
-  - **Withdrawal:** your aim shakes and Focus cuts out after a few seconds (8 s at first, down to 2 s).
-- **Chain smoking** (3 or more in a row): dizziness.
+  - **Craving:** Focus stops refilling by itself.
+  - **Withdrawal:** Focus drains up to twice as fast, your hands shake all the time (more when aiming) and stamina recharges slower.
+- **Chain smoking** (3 or more in a row): you walk like a drunk and the camera sways, plus a light tremor.
 - **Lungs:** damage builds up over time. It causes coughing, slower stamina recharge and slower health regen.
 - The game's immediate health loss is cut to 15%. The real cost is the long-term damage.
 
@@ -24,16 +25,33 @@ You smoke with the game's own inventory cigarette. Each puff costs 3 health in t
 
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
-3. Optional: copy `dist/scripts/substances_diag.luau` too, to see what the game does when you smoke.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v0.3 loaded`.
+3. If you had `substances_diag.luau` from an older version, delete it.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v0.4 loaded`.
 
 ## Keys
 
 | Key | What it does |
 |---|---|
-| `END` | Show or hide the debug panel with every number |
+| `END` | Open or close the debug panel |
 | `HOME` | "Test" smoke without a cigarette |
 | `DELETE` + `HOME` | Reset all progress |
+
+With the debug panel open:
+
+| Key | Puts you in |
+|---|---|
+| `NUMPAD1` | Clean (no nicotine at all) |
+| `NUMPAD2` | Buzz |
+| `NUMPAD3` | Craving |
+| `NUMPAD4` | Withdrawal, moderate |
+| `NUMPAD5` | Withdrawal, severe |
+| `NUMPAD6` | Overdose (chain smoking) |
+| `NUMPAD7` | Heavy smoker, buzzed (high tolerance) |
+| `NUMPAD8` | Wrecked lungs |
+| `NUMPAD9` | Automatic test of every stage (see below) |
+| `NUMPAD0` | Freeze or unfreeze the addiction clock |
+
+Presets change your real progress. `NUMPAD1` or `DELETE` + `HOME` brings you back to zero.
 
 Keys, language and every tuning value are in `CONFIG` at the top of `substances_overhaul.luau`.
 
@@ -43,9 +61,13 @@ The mod follows the game's language automatically: English, Spanish, Portuguese,
 
 GTA VI reports its language as a hash, and only the English one is known so far. If your game is in another language, `vise.log` shows `game language id <number>`: open an issue with that number and your language. Meanwhile you can force a language with `language` in `CONFIG`.
 
-## Diagnostics
+## Debug panel and automatic test
 
-`substances_diag.luau` logs every change to health and Focus, and lets you test the game calls one by one with the numpad keys. The instructions are at the top of the file. Remove it when you are done.
+The panel shows the current **stage** at the top (Normal, Buzz, Craving, Withdrawal, Overdose), then your body numbers (nicotine, tolerance, dependence, lungs), the effects that are active right now, and whether the health refund, Focus control and drunk walk work in your game build.
+
+`NUMPAD9` runs every preset for 10 seconds each, logs what the mod is doing at each step to `vise.log` (lines starting with `AUTOTEST`), and puts your real progress back at the end. Use Focus during the steps and the log also shows how fast it drained compared to the game (for example `x0.63` in the buzz step).
+
+While playing, the mod also logs every stage change and a status line every 10 seconds while something is going on. Set `verboseLog = false` in `CONFIG` to turn that off.
 
 ## Save data
 
@@ -55,7 +77,7 @@ Progress (nicotine, tolerance, dependence, lungs) is saved in `scripts/.data/sub
 
 - Source lives in `src/`. `python tools/build.py` bundles it into single files in `dist/scripts/`, so the game does not need `require()`.
 - `python tools/simulate.py` shows how the numbers evolve for different play styles.
-- `python tools/test_fake_game.py` runs the mod against a fake game.
+- `python tools/test_fake_game.py` runs the mod against a fake game (cigarette detection, Focus control, stages, debug presets, autotest).
 - Both tools need `pip install lupa`.
 - To add a new substance: add a substance and at least one product in `src/substances_data.luau`.
 

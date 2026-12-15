@@ -79,6 +79,24 @@ function Core.effectiveness(self, subId)
     return 1 - def.toleranceMaxReduction * clamp(s.tolerance, 0, 100) / 100
 end
 
+-- Debug: put a substance straight into a given state.
+-- opts = { level, tolerance, dependence, lungs, buzzSec }
+function Core.debugSet(self, subId, opts)
+    local s = self.subs[subId]
+    if not s then return end
+    if opts.level then s.level = opts.level end
+    if opts.tolerance then s.tolerance = clamp(opts.tolerance, 0, 100) end
+    if opts.dependence then s.dependence = clamp(opts.dependence, 0, 100) end
+    if opts.lungs then self.lungs = clamp(opts.lungs, 0, 100) end
+    s.buzzes = {}
+    if opts.buzzSec and opts.buzzSec > 0 then
+        table.insert(s.buzzes, { left = opts.buzzSec, total = opts.buzzSec, strength = Core.effectiveness(self, subId) })
+        s.minSinceBuzzDose = 0
+    else
+        s.minSinceBuzzDose = 1e9
+    end
+end
+
 -- The player takes a product. Returns a small report for messages.
 function Core.use(self, productId)
     local p = self.data.products[productId]

@@ -20,6 +20,8 @@ class Game:
         self.focus = 10.0
         self.language = -1550563088  # what GTA VI returned for English
         self.focus_active = False
+        self.boosted = False
+        self.drunk = 0.0
         self.aiming = False
         self.calls = []
         self.logs = []
@@ -47,21 +49,31 @@ class Game:
             return True
         if name == "0xCB46515410D66217":  # focus get
             return self.focus
-        if name == "0x8C63A2329E25363C":  # focus change: in the real game only raising works
-            if args[2] > 0:
-                self.focus = max(0.0, min(100.0, self.focus + args[2]))
+        if name == "0x74C5D2DAF356C98E":  # focus set: a FRACTION of the bar, as in the real game
+            self.focus = max(0.0, min(1.0, args[2])) * self.focus_max()
             return None
-        if name == "0x74C5D2DAF356C98E":  # focus set
-            self.focus = max(0.0, min(100.0, args[2]))
+        if name == "0x21568C7116B0B85B":  # boost: bigger bar
+            self.boosted = bool(args[1])
+            self.focus = min(self.focus, self.focus_max())
             return None
         if name == "PLAYER::IS_SPECIAL_ABILITY_ACTIVE":
             return self.focus_active
-        if name == "PLAYER::_SPECIAL_ABILITY_DEACTIVATE":
-            self.focus_active = False
+        if name == "PED::_SET_PED_DRUNKNESS":
+            self.drunk = args[2] if args[1] else 0.0
             return None
+        if name == "PED::_RESET_PED_DRUNKNESS":
+            self.drunk = 0.0
+            return None
+        if name == "PED::_GET_PED_DRUNK_LEVEL":
+            return self.drunk
+        if name == "PED::_IS_PED_EFFECTIVELY_DRUNK":
+            return self.drunk > 0
         if name == "LOCALIZATION::GET_CURRENT_LANGUAGE":
             return self.language
         return None
+
+    def focus_max(self):
+        return 25.0 if self.boosted else 20.0
 
     def count(self, name):
         return sum(1 for n, _ in self.calls if n == name)
@@ -131,12 +143,31 @@ def check(cond, msg):
         failures += 1
 
 
+def press(game, ticks, key, ms=100):
+    game.keys_pressed.add(key)
+    step(game, ticks, ms)
+
+
+def use_focus(game, ticks, per_tick, n):
+    """Hold Focus: the game drains per_tick points every tick."""
+    game.focus_active = True
+    start = game.focus
+    for _ in range(n):
+        game.focus = max(0.0, game.focus - per_tick)
+        step(game, ticks)
+    game.focus_active = False
+    return start - game.focus
+
+
 def main():
     g = Game()
     L, ticks, huds, storage = make_runtime(g)
     check(len(ticks) == 1, "registers one tick handler")
     for _ in range(20):
         step(g, ticks)
+    check(any("Focus calibration: full bar = 20.00" in s and "writes OK" in s for s in g.logs),
+          "measures the Focus bar (20 points) and checks that writing works")
+    check(abs(g.focus - 10.0) < 0.01, f"calibration leaves Focus where it was ({g.focus:.2f})")
 
     # The game's cigarette, as seen in the real log: one puff, ~8 s later
     # eight more puffs ~800 ms apart (-3 health each), then Focus +5.
@@ -156,7 +187,8 @@ def main():
     check(any("cigarette (game)" in s for s in g.logs), "detects the game's cigarette")
     check(lost <= 5, f"gives back most of the 27 health the puffs took (lost {lost})")
     check(any("health refund works" in s for s in g.logs), "checks that the health refund works")
-    check(g.count("0x21568C7116B0B85B") >= 1, "turns on Focus boost during the buzz")
+    check(g.boosted, "turns on Focus boost during the buzz")
+    check(any("full bar = 25.00" in s for s in g.logs), "re-measures the bigger boosted bar (25)")
 
     # Second cigarette, as in the second real log: irregular gaps (walking),
     # natural regen ticks in the middle, Focus rise ~5 s after the last puff.
@@ -171,7 +203,7 @@ def main():
         while g.timer - t0 < at:
             step(g, ticks)
         if what == "focus":
-            g.focus += 5
+            g.focus = min(g.focus_max(), g.focus + 5)
         else:
             g.health += what
     for _ in range(20):
@@ -189,7 +221,6 @@ def main():
     check(g.health == hp - 40, "does not refund real damage")
 
     # A short chain of small drops that is not a cigarette is taken back.
-    g.focus = 10.0
     step(g, ticks)
     hp = g.health
     for _ in range(3):
@@ -201,99 +232,144 @@ def main():
     check(g.health == hp - 9, f"takes back refunds when it was not a cigarette ({hp - g.health} lost)")
     check(sum("cigarette (game)" in s for s in g.logs) == 2, "a short chain is not counted")
 
-    # Focus drains 1 per tick while buzzing: the mod should slow it down.
-    g.keys_pressed.add("HOME")
+    # THE main feature: while buzzed, Focus drains slower when you use it.
+    press(g, ticks, "HOME")
+    for _ in range(10):
+        step(g, ticks)
+    g.focus = 20.0
     step(g, ticks)
-    g.focus = 60.0
-    step(g, ticks)
+    lost = use_focus(g, ticks, 0.5, 10)
+    check(1.5 < lost < 4.5, f"Focus drains slower while buzzing (lost {lost:.2f} of 5.0)")
+
+    # Natural refill is untouched while buzzed.
     start = g.focus
     for _ in range(10):
-        g.focus -= 1.0
+        g.focus += 0.1
         step(g, ticks)
-    lost = start - g.focus
-    check(3.0 < lost < 9.0, f"Focus drains slower while buzzing (lost {lost:.1f} of 10)")
+    check(g.focus - start > 0.9, "Focus refills normally while buzzed")
 
-    # No double detection from the same smoke.
     for _ in range(50):
         step(g, ticks)
     check(sum("cigarette (game)" in s for s in g.logs) == 2, "counts each game cigarette only once")
 
-    # Build a habit with the test key: 15 cigarettes 8 minutes apart.
+    # Build a habit with the test key: 15 cigarettes 8 minutes apart, then stop.
     for _ in range(15):
-        g.keys_pressed.add("HOME")
-        step(g, ticks)
+        press(g, ticks, "HOME")
         for _ in range(8 * 60):
             step(g, ticks, 1000)
-    # Then stop for 45 minutes.
     for _ in range(45 * 60):
         step(g, ticks, 1000)
     check(any("-> withdrawal" in s for s in g.logs), "reaches withdrawal after quitting")
+    check(any(s.startswith("[SubstancesOverhaul] status: withdrawal") for s in g.logs), "logs status lines")
 
-    # Aiming in withdrawal shakes the camera with HAND_SHAKE.
+    # Shaky hands all the time in withdrawal, stronger when aiming.
+    g.calls.clear()
+    step(g, ticks)
     g.aiming = True
     g.calls.clear()
     step(g, ticks)
-    shakes = [a for n, a in g.calls if n == "CAMERA::SHAKE_GAMEPLAY_CAM"]
-    check(any(a[0] == 0xEC6AA82D for a in shakes), "hands shake while aiming in withdrawal")
+    amps = [a[0] for n, a in g.calls if n == "CAMERA::SET_GAMEPLAY_CAM_SHAKE_AMPLITUDE"]
+    amps += [a[1] for n, a in g.calls if n == "CAMERA::SHAKE_GAMEPLAY_CAM" and a[0] == 0xEC6AA82D]
+    check(amps and max(amps) > 0.45, f"hands shake harder while aiming ({amps})")
     g.aiming = False
     g.calls.clear()
     step(g, ticks)
-    check(g.count("CAMERA::STOP_GAMEPLAY_CAM_SHAKING") >= 1, "shake stops when you stop aiming")
+    amps = [a[0] for n, a in g.calls if n == "CAMERA::SET_GAMEPLAY_CAM_SHAKE_AMPLITUDE"]
+    check(g.count("CAMERA::STOP_GAMEPLAY_CAM_SHAKING") == 0 and amps and max(amps) < 0.35,
+          f"hands keep shaking (softer) when not aiming ({amps})")
 
     # Focus drains faster in withdrawal and does not refill by itself.
-    g.focus = 60.0
+    g.focus = 20.0
     step(g, ticks)
+    lost = use_focus(g, ticks, 0.5, 10)
+    check(lost > 7, f"Focus drains faster in withdrawal (lost {lost:.2f} of 5.0)")
+    check(g.focus_active is False, "never cuts Focus off by itself")
     start = g.focus
     for _ in range(10):
-        g.focus -= 1.0
-        step(g, ticks)
-    lost = start - g.focus
-    check(lost > 14, f"Focus drains faster in withdrawal (lost {lost:.1f} of 10)")
-    start = g.focus
-    for _ in range(10):
-        g.focus += 0.5
+        g.focus += 0.1
         step(g, ticks)
     check(abs(g.focus - start) < 0.01, "Focus does not refill by itself in withdrawal")
 
-    # In withdrawal, Focus cuts out after a few seconds.
-    g.focus_active = True
-    for _ in range(100):
-        step(g, ticks)
-    check(not g.focus_active, "Focus cuts out early in withdrawal")
-
     # Smoking ends withdrawal.
-    g.keys_pressed.add("HOME")
-    step(g, ticks)
+    press(g, ticks, "HOME")
     for _ in range(30):
         step(g, ticks, 1000)
     check(any("withdrawal -> " in s for s in g.logs), "smoking pulls you out of withdrawal")
+
+    # ---- debug panel ----
+    press(g, ticks, "NUMPAD6")
+    check(not any("DEBUG preset" in s for s in g.logs), "number keys do nothing while the panel is closed")
+    press(g, ticks, "END")
+    check(any("debug panel open" in s for s in g.logs), "END opens the debug panel")
+    press(g, ticks, "NUMPAD6")
+    for _ in range(10):
+        step(g, ticks)
+    check(any("DEBUG preset 6 Overdose" in s for s in g.logs), "NUMPAD6 jumps to overdose")
+    check(any("-> overdose" in s for s in g.logs), "stage becomes overdose")
+    check(g.drunk > 0.5, f"overdose makes you walk drunk (drunk level {g.drunk:.2f})")
+    check(any("drunk walk check" in s and "works" in s for s in g.logs), "checks that the drunk walk works")
+    g.calls.clear()
+    press(g, ticks, "NUMPAD1")
+    for _ in range(5):
+        step(g, ticks)
+    check(g.drunk == 0, "clean preset stops the drunk walk")
+    check(any("drunk walk OFF" in s for s in g.logs), "logs drunk walk OFF")
+    press(g, ticks, "NUMPAD0")
+    check(any("addiction clock frozen" in s for s in g.logs), "NUMPAD0 freezes the clock")
+    press(g, ticks, "NUMPAD0")
+
+    # HUD with the panel open draws without errors.
+    try:
+        for h in huds:
+            h()
+        check(True, "debug panel draws without errors")
+    except Exception as e:  # noqa: BLE001
+        check(False, f"debug panel draws without errors ({e})")
+
+    # ---- autotest ----
+    press(g, ticks, "NUMPAD4")
+    step(g, ticks)
+    press(g, ticks, "NUMPAD9")
+    g.focus = 20.0
+    t_end = g.timer + 9 * 10 * 1000
+    while g.timer < t_end:
+        if (g.timer // 1000) % 10 == 3:  # use Focus a bit in every step
+            g.focus_active = True
+            g.focus = max(0.0, g.focus - 0.2)
+        else:
+            g.focus_active = False
+            g.focus = min(g.focus_max(), g.focus + 0.3)
+        step(g, ticks)
+    g.focus_active = False
+    results = [s for s in g.logs if "AUTOTEST result" in s]
+    check(any("AUTOTEST Focus write" in s for s in g.logs), "autotest checks Focus writing")
+    check(len(results) == 16, f"autotest logs every step ({len(results)} lines)")
+    check(any("AUTOTEST done" in s for s in g.logs), "autotest finishes")
+    check(all(len(s) <= 255 for s in g.logs), "every log line fits in vise.log (255 chars)")
+    step(g, ticks)
+    check(any(s.startswith("[SubstancesOverhaul] AUTOTEST result 6: overdose") for s in g.logs),
+          "autotest step 6 really is overdose")
+    check(any("AUTOTEST result 2: Focus used" in s and "x0." in s for s in g.logs),
+          "autotest measures slower Focus drain in the buzz step")
 
     # Saves state.
     for _ in range(20):
         step(g, ticks, 1000)
     check("state" in storage, "saves progress with vise.storage")
 
-    # HUD callback runs without errors.
-    try:
-        L.globals().vise  # keep alive
-        for h in huds:
-            h()
-        check(True, "HUD draws without errors")
-    except Exception as e:  # noqa: BLE001
-        check(False, f"HUD draws without errors ({e})")
-
     # Spanish game -> Spanish lines.
     g2 = Game()
     g2.language = 4
     L2, ticks2, _, _ = make_runtime(g2)
     step(g2, ticks2)
-    g2.keys_pressed.add("HOME")
-    step(g2, ticks2)
+    press(g2, ticks2, "HOME")
     spanish = ("Ahh... qué bien que pega.", "Uff, lo necesitaba.")
     check(any(any(x in s for x in spanish) for s in g2.logs), "uses the game's language (Spanish)")
 
-    errors = [s for s in g.logs if "error" in s.lower()]
+    errors = [s for s in g.logs + g2.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
+
+    pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")
     print(f"\n{failures} failures")
     sys.exit(1 if failures else 0)
 
