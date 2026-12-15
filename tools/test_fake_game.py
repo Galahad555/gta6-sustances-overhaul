@@ -21,6 +21,7 @@ class Game:
         self.language = -1550563088  # what GTA VI returned for English
         self.focus_active = False
         self.boosted = False
+        self.stamina = 100.0
         self.drunk = 0.0
         self.aiming = False
         self.calls = []
@@ -57,6 +58,8 @@ class Game:
             self.boosted = bool(args[1])
             self.focus = min(self.focus, self.focus_max())
             return None
+        if name == "PED::_GET_PED_STAMINA":
+            return self.stamina
         if name == "PLAYER::IS_SPECIAL_ABILITY_ACTIVE":
             return self.focus_active
         if name == "PED::_SET_PED_DRUNKNESS":
@@ -426,6 +429,39 @@ def main():
         step(g4, ticks4, 1000)
     check(amber_width() == 0, "bar disappears when the buzz is over")
 
+    # The bar sits under the game's visible bars (dynamic HUD).
+    def amber_y():
+        g4.rects.clear()
+        for h in huds4:
+            h()
+        amber = [r for r in g4.rects if abs(r[4] - 238 / 255) < 0.01 and r[7] > 0.3]
+        return min((r[1] for r in amber), default=None)
+
+    press(g4, ticks4, "HOME")
+    for _ in range(80):  # 8 s: nothing changing, no game bar on screen
+        step(g4, ticks4)
+    y0 = amber_y()
+    check(y0 is not None and abs(y0 - 0.05 * 1080) < 1, f"alone on screen it takes the first row (y {y0})")
+    press(g4, ticks4, "DOWN")
+    for _ in range(20):
+        step(g4, ticks4)
+    y3 = amber_y()
+    check(y3 is not None and abs(y3 - (0.05 * 1080 + 3 * 14)) < 1, f"after pressing down it moves under the 3 game bars (y {y3})")
+    for _ in range(100):
+        step(g4, ticks4)
+    g4.stamina -= 5
+    for _ in range(20):
+        step(g4, ticks4)
+    y1 = amber_y()
+    check(y1 is not None and abs(y1 - (0.05 * 1080 + 14)) < 1, f"when only stamina shows, it goes under it (y {y1})")
+    # HUD probe runs through its steps without errors.
+    press(g4, ticks4, "END")
+    press(g4, ticks4, "ADD")
+    for _ in range(24 * 40 + 20):
+        step(g4, ticks4)
+    check(any("HUD PROBE done" in s for s in g4.logs), "HUD probe runs all its steps")
+    check(any(n == "PLAYER::_SET_ITEM_EFFECT_METER_ACTIVE" for n, _ in g4.calls), "HUD probe tries the item effect meter")
+
     # Spanish game -> Spanish lines.
     g2 = Game()
     g2.language = 4
@@ -446,7 +482,7 @@ def main():
     check(storage3.get("language") == "es", f"numpad . cycles the language and saves it ({storage3.get('language')})")
     check(any(any(x in s for x in spanish) for s in g3.logs), "messages switch to the chosen language")
 
-    errors = [s for s in g.logs + g2.logs + g3.logs if "error" in s.lower()]
+    errors = [s for s in g.logs + g2.logs + g3.logs + g4.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")

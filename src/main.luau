@@ -1,5 +1,5 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v1.2: cigarettes
+-- Substances Overhaul (GTA VI, VISE Luau) - v1.3: cigarettes
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
 --   * Buzz: Focus drains slower while you use it. The more nicotine you have
@@ -24,6 +24,7 @@
 --     NUMPAD9      automatic test of every stage (results go to vise.log)
 --     NUMPAD0      freeze/unfreeze the addiction clock
 --     DECIMAL      change the language of the messages (numpad "." key)
+--     ADD          HUD probe: tries the game's own HUD meters (numpad "+")
 -- ============================================================================
 
 -- ---------------------------------------------------------------- CONFIG ----
@@ -64,11 +65,20 @@ local CONFIG = {
     dizzyCameraAmplitude = 0.4,
     coughShakeAmplitude = 0.4,
 
-    -- Nicotine bar: shows how much buzz you have left, next to the game's
-    -- health / Focus / stamina bars. Positions are fractions of the screen.
+    -- Nicotine bar: shows how much buzz you have left, as one more row under
+    -- the game's health / Focus / stamina bars (top left), always the last one.
     bar = true,
-    barX = 0.016,            -- left edge
-    barY = 0.956,            -- top edge
+    -- Match the game's HUD setting: "dynamic" (bars show when they change or
+    -- when you press down), "always" or "never".
+    hudMode = "dynamic",
+    hudPeekKey = "DOWN",         -- keyboard: arrow down shows the HUD
+    hudPeekPad = "DPAD_DOWN",    -- pad: D-pad down
+    hudPeekSec = 6,              -- how long the game keeps it after the press
+    hudMeterShowSec = 4,         -- how long a bar stays after its value changes
+    hudOrder = { "health", "focus", "stamina" },  -- the game's rows, top to bottom
+    barX = 0.016,            -- left edge (fraction of screen width)
+    barY = 0.050,            -- top of the FIRST row (fraction of screen height)
+    barRowStep = 14,         -- pixels between rows at 1080p
     barWidth = 0.105,        -- fraction of screen width
     barHeight = 6,           -- pixels at 1080p (scales with resolution)
     barIcon = true,          -- tiny cigarette to the left of the bar
@@ -87,7 +97,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.2"
+local VERSION = "1.3"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -105,6 +115,11 @@ local NAT = {
     FOCUS_GET = { "0xCB46515410D66217", "h,i32->f32" },           -- points (20 full, 25 boosted)
     FOCUS_SET = { "0x74C5D2DAF356C98E", "h,i32,f32->" },          -- FRACTION 0..1 of the bar
     FOCUS_ACTIVE = { "PLAYER::IS_SPECIAL_ABILITY_ACTIVE", "h,i32->b" },
+    STAMINA_GET = { "PED::_GET_PED_STAMINA", "h->f32" },
+    -- Undocumented HUD calls, only used by the HUD probe in the debug panel.
+    HUD_METER_CHANGED = { "HUD::_NOTIFY_HUD_METER_CHANGED", "i32->" },
+    HUD_SIGNAL_STAMINA = { "HUD::_SIGNAL_STAMINA_HUD_METER", "->" },
+    HUD_ITEM_EFFECT_METER = { "PLAYER::_SET_ITEM_EFFECT_METER_ACTIVE", "i32,b,b->" },
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
     SHAKE = { "CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32->" },
@@ -215,6 +230,11 @@ local G = {
     barShown = 0,           -- smoothed bar length 0..1
     barAlpha = 0,
     barKind = "buzz",
+    barRow = nil,           -- smoothed row index (0 = first row)
+    meterSeen = {},         -- when each game bar last changed
+    meterLast = {},
+    peekUntil = -1e9,
+    probe = nil,            -- running HUD probe
     dead = false,
 }
 
@@ -495,6 +515,76 @@ local function verifyHealthWrite(health)
     end
 end
 
+-- ------------------------------------------------------------- HUD SYNC ----
+-- The game's dynamic HUD shows a bar for a few seconds when its value changes,
+-- and all of them when you press down. We mimic that to know how many rows are
+-- on screen, so the nicotine bar always sits under the last one.
+local function peekPressed()
+    local inp = vise.input
+    if inp.just_pressed(CONFIG.hudPeekKey) then return true end
+    if inp.pad_just_pressed then
+        local ok, v = pcall(inp.pad_just_pressed, CONFIG.hudPeekPad)
+        if ok and v then return true end
+    end
+    return false
+end
+
+local function trackMeter(name, value, eps)
+    if value == nil then return end
+    local last = G.meterLast[name]
+    if last ~= nil and math.abs(value - last) > eps then
+        G.meterSeen[name] = G.nowMs
+    end
+    G.meterLast[name] = value
+end
+
+local function meterVisible(name)
+    if CONFIG.hudMode == "always" then return true end
+    if G.nowMs < G.peekUntil then return true end
+    if CONFIG.hudMode == "never" then return false end
+    return G.nowMs - (G.meterSeen[name] or -1e9) < CONFIG.hudMeterShowSec * 1000
+end
+
+local function hudRows()
+    local n = 0
+    for _, name in ipairs(CONFIG.hudOrder) do
+        if meterVisible(name) then n = n + 1 end
+    end
+    return n
+end
+
+-- HUD probe: tries the game's undocumented HUD meter calls one by one, so the
+-- player can tell which one shows something. Results go to vise.log.
+local PROBE_STEPS = {
+    { "notify meter changed 0", function() N("HUD_METER_CHANGED", 0) end },
+    { "notify meter changed 1", function() N("HUD_METER_CHANGED", 1) end },
+    { "notify meter changed 2", function() N("HUD_METER_CHANGED", 2) end },
+    { "notify meter changed 3", function() N("HUD_METER_CHANGED", 3) end },
+    { "notify meter changed 4", function() N("HUD_METER_CHANGED", 4) end },
+    { "signal stamina meter", function() N("HUD_SIGNAL_STAMINA") end },
+}
+for i = 0, 5 do
+    table.insert(PROBE_STEPS, { "item effect meter " .. i .. " ON", function(ped) N("HUD_ITEM_EFFECT_METER", i, true, true) end })
+    table.insert(PROBE_STEPS, { "item effect meter " .. i .. " OFF", function(ped) N("HUD_ITEM_EFFECT_METER", i, false, false) end })
+end
+
+local function runProbe(ped)
+    local P = G.probe
+    if not P or G.nowMs < P.nextAt then return end
+    P.step = P.step + 1
+    local s = PROBE_STEPS[P.step]
+    if not s then
+        G.probe = nil
+        log("HUD PROBE done. Tell which step numbers showed something on screen.")
+        return
+    end
+    log(string.format("HUD PROBE step %d/%d: %s", P.step, #PROBE_STEPS, s[1]))
+    local ok, err = pcall(s[2], ped)
+    if not ok then log("HUD PROBE step " .. P.step .. " error: " .. tostring(err)) end
+    P.text = string.format("HUD PROBE %d/%d: %s", P.step, #PROBE_STEPS, s[1])
+    P.nextAt = G.nowMs + 4000
+end
+
 -- ---------------------------------------------------------------- DEBUG ----
 local PRESETS = {
     { name = "Clean (no nicotine)", level = 0, tolerance = 0, dependence = 0, lungs = 0 },
@@ -617,6 +707,15 @@ local function handleKeys(ped)
     if vise.input.just_pressed("DECIMAL") then
         nextLanguage()
         say(pick(tr("buzz")))
+    end
+    if vise.input.just_pressed("ADD") then
+        if G.probe then
+            G.probe = nil
+            log("HUD PROBE stopped")
+        else
+            G.probe = { step = 0, nextAt = 0 }
+            log("HUD PROBE start: " .. #PROBE_STEPS .. " steps, 4 s each. Watch the HUD.")
+        end
     end
     if vise.input.just_pressed("NUMPAD0") and not G.autotest then
         G.frozen = not G.frozen
@@ -772,6 +871,13 @@ local function tick(dtHost)
     end
 
     runAutotest(m)
+    runProbe(ped)
+
+    -- ---- which game bars are on screen (for the nicotine bar's row) ----
+    if peekPressed() then G.peekUntil = G.nowMs + CONFIG.hudPeekSec * 1000 end
+    trackMeter("health", health, 0.5)
+    trackMeter("focus", focus, 0.02)
+    trackMeter("stamina", N("STAMINA_GET", ped), 0.02)
 
     -- ---- save ----
     G.saveTimer = G.saveTimer + dt
@@ -800,6 +906,12 @@ local function tick(dtHost)
         target, visible = fillFrac, true
         G.barKind = "fill"
     end
+    local rows = hudRows()
+    if G.barRow == nil or not visible and G.barAlpha <= 0 then
+        G.barRow = rows
+    else
+        G.barRow = G.barRow + (rows - G.barRow) * math.min(1, dt * 10)
+    end
     if visible then
         G.barShown = G.barShown + (target - G.barShown) * math.min(1, dt * 8)
         G.barAlpha = math.min(1, G.barAlpha + dt / 0.3)
@@ -819,7 +931,9 @@ local function tick(dtHost)
         aiming = aiming,
         doses = sim.subs.nicotine.doses,
         puffs = G.session and G.session.puffs or 0,
-        bar = { v = G.barShown, alpha = G.barAlpha, kind = G.barKind, t = G.nowMs, left = left },
+        bar = { v = G.barShown, alpha = G.barAlpha, kind = G.barKind, t = G.nowMs, left = left,
+            row = G.barRow or 0, rows = rows },
+        probe = G.probe and G.probe.text or nil,
     }
 end
 
@@ -869,7 +983,7 @@ local function panelLines(h)
     add("EFFECTS NOW", "head")
     add(string.format("Focus drain speed   x%.2f   refills by itself: %s", m.focusDrainMult, m.focusRegen and "yes" or "NO"))
     add(string.format("High strength       %s   (kick %.0f, needs %.0f)", pct(st.buzz), st.rush, st.kickNeeded))
-    add(string.format("High time left      %d s   (bar %s)", math.floor(h.bar.left + 0.5), pct(h.bar.v)))
+    add(string.format("High time left      %d s   (bar %s, row %d)", math.floor(h.bar.left + 0.5), pct(h.bar.v), h.bar.rows))
     add(string.format("Focus bar           %s / %s", h.focus and string.format("%.1f", h.focus) or "-",
         G.focusMax and string.format("%.0f", G.focusMax) or "?"))
     add(string.format("Shaking hands       %s%s", pct(m.aimTremor), h.aiming and "  (aiming)" or ""))
@@ -884,6 +998,7 @@ local function panelLines(h)
     add("NUMPAD5 severe withdrawal  6 overdose", "dim")
     add("NUMPAD7 heavy smoker  8 wrecked lungs", "dim")
     add("NUMPAD9 autotest   0 freeze   HOME smoke   END close", "dim")
+    add("NUMPAD + HUD probe (tries the game's own bars)", "dim")
     add(string.format("NUMPAD . language: %s%s   (game id %s)", langChoice,
         langChoice == "auto" and (" = " .. langCurrent) or "", tostring(gameLangId)), "dim")
     return L
@@ -893,7 +1008,8 @@ local function drawNicotineBar(b, w, hgt)
     if not CONFIG.bar or not b or b.alpha <= 0.01 then return end
     local s = hgt / 1080
     local bh = math.max(2, CONFIG.barHeight * s)
-    local x, y = CONFIG.barX * w, CONFIG.barY * hgt
+    local x = CONFIG.barX * w
+    local y = CONFIG.barY * hgt + b.row * CONFIG.barRowStep * s
     local bw = CONFIG.barWidth * w
     local c = b.kind == "overdose" and CONFIG.barOverdoseColor or CONFIG.barColor
     local r, g, bl = c[1] / 255, c[2] / 255, c[3] / 255
@@ -923,6 +1039,10 @@ if vise.ui and vise.ui.on_hud then
         local w, hgt = vise.ui.viewport_size()
         if not w or w <= 0 then return end
         drawNicotineBar(h.bar, w, hgt)
+        if h.probe then
+            vise.ui.draw_rect(w * 0.5 - 260, hgt * 0.12 - 6, 520, 30, 0, 0, 0, 0.7, 4)
+            vise.ui.draw_text(w * 0.5 - 250, hgt * 0.12, h.probe, 1, 0.85, 0.4, 1)
+        end
 
         if G.debug then
             local lines = panelLines(h)
