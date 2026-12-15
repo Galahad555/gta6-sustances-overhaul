@@ -1,5 +1,5 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v1.4: cigarettes
+-- Substances Overhaul (GTA VI, VISE Luau) - v1.4.1: cigarettes
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
 --   * Buzz: Focus drains slower while you use it. The more nicotine you have
@@ -62,6 +62,9 @@ local CONFIG = {
     puffDropMax = 4,
     detectFocusRise = 0.5,   -- the game raises Focus when you finish the cigarette
     cigaretteIdleMs = 120000, -- no puff for 2 min = you put it out
+    -- Item ids (from "item" in the puff lines of vise.log) that are NOT
+    -- cigarettes, e.g. joints. Their puffs are ignored.
+    ignoreItems = {},
 
     -- Shaky hands (camera shake amplitude) at full withdrawal.
     tremorIdleAmplitude = 0.3,  -- always, while walking around
@@ -107,7 +110,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.4"
+local VERSION = "1.4.1"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -128,6 +131,9 @@ local NAT = {
     STAMINA_GET = { "PED::_GET_PED_STAMINA", "h->f32" },
     STAMINA_DEPLETION = { "PED::_SET_STAMINA_DEPLETION_MULTIPLIER", "h,f32->" },
     PLAY_PAIN = { "AUDIO::PLAY_PAIN", "h,i32,f32,b->" },
+    -- What the player is using (to tell a cigarette from a joint). Undocumented.
+    ITEM_HASH = { "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY", "h->i32" },
+    IN_ITEM_INTERACTION = { "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION", "h->b" },
     -- Undocumented HUD calls, only used by the HUD probe in the debug panel.
     HUD_METER_CHANGED = { "HUD::_NOTIFY_HUD_METER_CHANGED", "i32->" },
     HUD_SIGNAL_STAMINA = { "HUD::_SIGNAL_STAMINA_HUD_METER", "->" },
@@ -391,6 +397,15 @@ end
 -- right away, and most of its health comes back. The game raises Focus when
 -- you finish the whole cigarette: that is when we say something.
 local function onPuff(ped, drop)
+    local item = N("ITEM_HASH", ped)
+    local inter = N("IN_ITEM_INTERACTION", ped)
+    for _, id in ipairs(CONFIG.ignoreItems) do
+        if id == item then
+            log(string.format("puff ignored: item %s is not a cigarette", tostring(item)))
+            G.refundDebt = 0
+            return
+        end
+    end
     local before = Core.status(sim, "nicotine")
     local S = G.session
     if not S then
@@ -410,8 +425,8 @@ local function onPuff(ped, drop)
         giveHealth(ped, give)
     end
     local st = Core.status(sim, "nicotine")
-    log(string.format("puff %d (-%d health): nicotine %.0f, kick %.0f (needs %.0f), stage %s",
-        S.puffs, drop, st.level, st.rush, st.kickNeeded, st.stage))
+    log(string.format("puff %d (-%d health): nicotine %.0f, kick %.0f (needs %.0f), stage %s, item %s, using item %s",
+        S.puffs, drop, st.level, st.rush, st.kickNeeded, st.stage, tostring(item), tostring(inter)))
 end
 
 local function finishCigarette(S, how)
