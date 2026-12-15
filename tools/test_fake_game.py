@@ -26,6 +26,12 @@ class Game:
         self.drunk = 0.0
         self.aiming = False
         self.calls = []
+        self.model = None
+        self.coords = (0.0, 0.0, 0.0)
+        self.cutscene = False
+        self.clock = [12, 0]
+        self.in_vehicle = False
+        self.wallet = None          # None = no money native in this build
         self.rects = []
         self.logs = []
         self.keys_pressed = set()
@@ -75,6 +81,28 @@ class Game:
             return self.drunk > 0
         if name == "LOCALIZATION::GET_CURRENT_LANGUAGE":
             return self.language
+        if name == "ENTITY::GET_ENTITY_MODEL":
+            return self.model
+        if name == "ENTITY::GET_ENTITY_COORDS":
+            return self.coords
+        if name == "ANIMSCENE::_IS_CUTSCENE_PLAYING":
+            return self.cutscene
+        if name == "CLOCK::GET_CLOCK_HOURS":
+            return self.clock[0]
+        if name == "CLOCK::GET_CLOCK_MINUTES":
+            return self.clock[1]
+        if name == "CLOCK::SET_CLOCK_TIME":
+            self.clock = [args[0], args[1]]
+            return None
+        if name == "PED::IS_PED_IN_ANY_VEHICLE":
+            return self.in_vehicle
+        if name == "VISE::_ADD_CASH":
+            if self.wallet is None:
+                raise RuntimeError("unknown native")
+            self.wallet = max(0, self.wallet + args[1])
+            return self.wallet
+        if name.startswith("PLAYER::_REGISTER_STANDALONE_INTERACTION"):
+            raise RuntimeError("no prompts here")
         return None
 
     def focus_max(self):
@@ -84,10 +112,10 @@ class Game:
         return sum(1 for n, _ in self.calls if n == name)
 
 
-def make_runtime(game):
+def make_runtime(game, storage=None):
     L = lua51.LuaRuntime(unpack_returned_tuples=True)
     G = L.globals()
-    storage = {}
+    storage = {} if storage is None else storage
     ticks, unloads, huds, timers = [], [], [], []
 
     def native_call(name, sig, *args):
@@ -104,6 +132,7 @@ def make_runtime(game):
     nat.call = L.eval("function(f) return function(...) return f(...) end end")(native_call)
     nat.available = lambda: True
     nat.handle_valid = lambda h: isinstance(h, str) and len(h) > 0
+    nat.resolve = lambda n: (n == "VISE::_ADD_CASH" and game.wallet is not None) or None
     vise.native = nat
     st = L.eval("{}")
     st.get = lambda k: storage.get(k)
@@ -413,7 +442,7 @@ def main():
     # Saves state.
     for _ in range(20):
         step(g, ticks, 1000)
-    check("state" in storage, "saves progress with vise.storage")
+    check("state_player" in storage, "saves progress with vise.storage (per character)")
 
     # Nicotine bar: shows while smoking and during the buzz, then disappears.
     g4 = Game()
@@ -544,7 +573,134 @@ def main():
     check(storage3.get("language") == "es", f"numpad . cycles the language and saves it ({storage3.get('language')})")
     check(any(any(x in s for x in spanish) for s in g3.logs), "messages switch to the chosen language")
 
-    errors = [s for s in g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
+
+    # ---- v1.6: per character, pause, sleep, hospital ----
+    JASON, LUCIA = "0xB7431D4F0C0A634F", "0xA6B910D64A400959"
+    g6 = Game()
+    g6.model = JASON
+    st6 = {}
+    L6, ticks6, huds6, st6 = make_runtime(g6, st6)
+    step(g6, ticks6)
+    check(any("character jason: new body (tolerance 20)" in s for s in g6.logs), "Jason starts with tolerance 20")
+    press(g6, ticks6, "HOME")
+    press(g6, ticks6, "HOME")
+    step(g6, ticks6)
+    # switch to Lucia: a new ped
+    g6.model = LUCIA
+    g6_native = g6.native
+    def lucia_native(name, sig, *args):
+        if name == "PLAYER::PLAYER_PED_ID":
+            return "PEDHANDLE0000002"
+        return g6_native(name, sig, *args)
+    g6.native = lucia_native
+    step(g6, ticks6)
+    check(any("switched character: jason -> lucia" in s for s in g6.logs), "notices the switch to Lucia")
+    check(any("character lucia: new body (tolerance 0)" in s for s in g6.logs), "Lucia has her own, clean body")
+    check("state_jason" in st6 and "state_lucia" in st6, "saves each character apart")
+    g6.native = g6_native
+    g6.model = JASON
+    step(g6, ticks6)
+    check(any("character jason: progress loaded" in s for s in g6.logs), "Jason gets his own progress back")
+
+    # Old saves (one "state") go to the first character played.
+    g7 = Game()
+    g7.model = LUCIA
+    L7, ticks7, _, st7 = make_runtime(g7)
+    st7["state"] = L7.eval("{v=1, lungs=33, minSinceSmoke=0, subs={nicotine={tolerance=40, dependence=30}}}")
+    step(g7, ticks7)
+    check(any("took over the progress from before v1.6" in s for s in g7.logs), "moves an old save to the character")
+    check("state_lucia" in st7 and st7["state_lucia"].lungs == 33, "the old progress is kept")
+
+    # Cutscene: effects off, nothing shown, back after.
+    logs_before = len(g6.logs)
+    g6.cutscene = True
+    for _ in range(5):
+        step(g6, ticks6)
+    check(any("paused (cutscene" in s for s in g6.logs[logs_before:]), "pauses in a cutscene")
+    g6.rects.clear()
+    for h in huds6:
+        h()
+    check(not g6.rects, "draws nothing in a cutscene")
+    g6.cutscene = False
+    step(g6, ticks6)
+    check(any(s.endswith("resumed") for s in g6.logs), "resumes after the cutscene")
+
+    # Sleep: the clock jumps 8 hours.
+    g6.clock = [20, 0]
+    step(g6, ticks6)
+    g6.clock = [4, 0]
+    step(g6, ticks6)
+    check(any("time skip: 480 game minutes -> body moved on 120 min" in s for s in g6.logs),
+          "sleeping 8 h moves the body on 2 h")
+
+    # Hospital: heavy lungs, walk up, hold F, pay, lungs down to 15.
+    def with_lungs(game, lungs):
+        L_, t_, h_, st_ = make_runtime(game)
+        st_["state_jason"] = L_.eval("{v=1, lungs=%d, minSinceSmoke=0, subs={}}" % lungs)
+        return L_, t_, h_, st_
+    g8b = Game()
+    g8b.model = JASON
+    g8b.wallet = 5000
+    L8b, ticks8b, huds8b, _ = with_lungs(g8b, 80)
+    step(g8b, ticks8b)
+    lung_ok = any("progress loaded" in s for s in g8b.logs)
+    g8b.coords = (-1090.0, 950.0, 6.6)   # 10 m from Vice City Hospital
+    for _ in range(8):
+        step(g8b, ticks8b)
+    check(any("near hospital 1 (lungs 80)" in s for s in g8b.logs), "notices the hospital nearby" + ("" if lung_ok else " (save not loaded)"))
+    texts = []
+    L8b.globals().vise.ui.draw_text = lambda *a: texts.append(a)
+    for h in huds8b:
+        h()
+    check(any("$2000" in str(t[2]) for t in texts), "offers the check-up with the right price ($2000)")
+    g8b.keys_down.add("F")
+    for _ in range(17):
+        step(g8b, ticks8b)
+    g8b.keys_down.discard("F")
+    check(g8b.wallet == 3000, f"charges $2000 ({g8b.wallet} left)")
+    for _ in range(14):
+        step(g8b, ticks8b)
+    g8b.rects.clear()
+    for h in huds8b:
+        h()
+    check(any(r[2] == 1920 and r[3] == 1080 for r in g8b.rects), "the screen goes black during the visit")
+    for _ in range(30):
+        step(g8b, ticks8b)
+    check(any("check-up: lungs 80 -> 15" in s for s in g8b.logs), "the doctor leaves the lungs at 15")
+    check(g8b.clock[0] == 14, f"two hours go by ({g8b.clock[0]}:00)")
+    check(any("abuelo de 80" in s or "hechos pelota" in s for s in g8b.logs), "the doctor's line for heavy damage")
+    for _ in range(10):
+        step(g8b, ticks8b)
+    texts.clear()
+    for h in huds8b:
+        h()
+    check(not any("$" in str(t[2]) for t in texts), "no more check-up offered at 15")
+
+    # Not enough money; in a car nothing is offered.
+    g9 = Game()
+    g9.model = JASON
+    g9.wallet = 100
+    L9, ticks9, huds9, _ = with_lungs(g9, 50)
+    g9.coords = (-1100.0, 947.0, 6.6)
+    for _ in range(8):
+        step(g9, ticks9)
+    g9.keys_down.add("F")
+    for _ in range(17):
+        step(g9, ticks9)
+    g9.keys_down.discard("F")
+    check(g9.wallet == 100 and any("No me alcanza" in s or "Not enough cash" in s for s in g9.logs),
+          "no money, no check-up")
+    g9.in_vehicle = True
+    for _ in range(8):
+        step(g9, ticks9)
+    texts = []
+    L9.globals().vise.ui.draw_text = lambda *a: texts.append(a)
+    for h in huds9:
+        h()
+    check(not any("$" in str(t[2]) for t in texts), "nothing offered from inside a car")
+    g6.logs += g7.logs + g8b.logs + g9.logs
+
+    errors = [s for s in g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")

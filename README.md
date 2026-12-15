@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 1.5.1 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 1.6 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
 
 ## Why
 
@@ -18,6 +18,10 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 - **Chain smoking** (3 or more in a row): you walk like a drunk and the camera sways, plus a light tremor.
 - **Death:** dying clears the nicotine in your blood; tolerance, dependence and lungs stay.
 - **Lungs:** damage builds up over time. It causes coughing, stamina that drains up to 2.5x faster and recharges slower, and slower health regen. Lungs heal very slowly after an hour without smoking.
+- **Lung check-up:** walk up to a hospital on foot (Vice City Hospital or St. Vitus Medical) with lung damage above 15 and pay for a check-up: $250 for light damage, $800 for medium, $2000 for heavy. The screen goes black, two hours pass, the doctor tells you how bad it was, and your lungs come out at 15 at most. It uses the game's own "press Y" prompt when your VISE build has it; otherwise hold **F** (pad **Y**) for 1.5 s. Money comes out of your wallet when VISE can do it (game 1.0.2.1); otherwise the visit is free.
+- **Jason and Lucia:** each one has their own body (tolerance, dependence, lungs). Jason starts with some tolerance, he has smoked before.
+- **Cutscenes:** in cutscenes, black screens and character switches the mod touches nothing and shows nothing. Your body keeps going.
+- **Sleeping and time skips:** when the game clock jumps an hour or more, each hour counts as 15 minutes for your body (`sleepMinutesPerHour`): nicotine clears, cravings grow, lungs heal.
 - **Messages:** your character's thoughts show as subtitles at the bottom (`messageStyle` in `CONFIG`).
 - **Nicotine bar:** a thin amber bar shows how much buzz you have left. It fills while you smoke, drains during the buzz and disappears at zero. It always sits under the game's health, Focus and stamina bars that are on screen, following the dynamic HUD (bars that just changed, Focus while aiming, all of them for 13 s when you press down or while the item wheel is open). In withdrawal the empty bar flashes red every 20–60 s (more often the worse it is. Set `hudMode` in `CONFIG` to match your HUD setting (`dynamic`, `always`, `never`); position, size and colour are there too.
 - The game's immediate health loss is cut to 15%. The real cost is the long-term damage.
@@ -29,7 +33,7 @@ You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 h
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.5.1 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.6 loaded`.
 
 ## Keys
 
@@ -37,7 +41,7 @@ You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 h
 |---|---|
 | `END` | Open or close the debug panel |
 | `HOME` | "Test" smoke without a cigarette |
-| `DELETE` + `HOME` | Reset all progress |
+| `DELETE` + `HOME` | Reset the current character (back to where they start) |
 
 With the debug panel open:
 
@@ -76,7 +80,7 @@ While playing, the mod also logs every stage change and a status line every 10 s
 
 ## Save data
 
-Progress (nicotine, tolerance, dependence, lungs) is saved in `scripts/.data/substances_overhaul.json`. It is shared by all save games.
+Progress (nicotine, tolerance, dependence, lungs) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
 
 ## Development
 

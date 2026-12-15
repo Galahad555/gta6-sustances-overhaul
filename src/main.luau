@@ -18,7 +18,7 @@
 -- Keys (change them below):
 --   END            open/close the debug panel
 --   HOME           "test" smoke without a cigarette
---   DELETE + HOME  reset all progress
+--   DELETE + HOME  reset the current character
 --   With the debug panel open:
 --     NUMPAD1..8   jump to a stage (clean, buzz, craving, withdrawal...)
 --     NUMPAD9      automatic test of every stage (results go to vise.log)
@@ -106,6 +106,35 @@ local CONFIG = {
 
     autoTestStepSec = 10,
     saveEverySec = 15,
+
+    -- Each protagonist has their own body. Where a new one starts:
+    characterStart = {
+        jason = { tolerance = 20 },   -- Jason has smoked before
+        lucia = {},
+    },
+    -- Pause the mod's effects in cutscenes, black screens and character switches.
+    pauseInCutscenes = true,
+    -- Sleeping / skipping time: each game hour skipped counts as this many
+    -- minutes for your body (blood clears, cravings grow, lungs heal).
+    sleepMinutesPerHour = 15,
+
+    -- Lung check-up at a hospital: walk up on foot and pay. The doctor
+    -- clears most of the damage, but never below checkupLeavesAt.
+    checkup = true,
+    checkupFrom = 15,            -- offered when lung damage is above this
+    checkupLeavesAt = 15,        -- lung damage after the check-up (at most)
+    checkupPrices = { { 40, 250 }, { 70, 800 }, { 101, 2000 } },  -- { up to this damage, price }
+    checkupGamePrompt = true,    -- use the game's own "press Y" prompt when it can
+    checkupHoldKey = "F",        -- otherwise: hold this key (or pad button) near the hospital
+    checkupHoldPad = "Y",
+    checkupHoldSec = 1.5,
+    checkupRadius = 25,          -- metres from the hospital point
+    checkupHours = 2,            -- the clock moves on while you are in there
+    hospitals = {
+        { -1100.2, 947.0, 6.6 },     -- Vice City Hospital
+        { 986.1, 2153.1, 3.9 },      -- St. Vitus Medical
+        { 1026.8, 2078.6, 3.2 },     -- St. Vitus Medical (second entrance)
+    },
 }
 
 -- --------------------------------------------------------------- MODULES ----
@@ -114,10 +143,17 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.5.1"
+local VERSION = "1.6"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
+local WALLET = 0x96F2DE61       -- PATHSET_PLAYER_CURRENCY (VISE cookbook)
+local PROMPT_DEFINITION = 0x86466347 -- the game's plain "press" world prompt (1.0.2.1)
+local NO_ENTITY = string.rep("\0", 16)
+local MODEL_KEYS = {
+    ["0xb7431d4f0c0a634f"] = "jason", -- vise-validate: model-hash
+    ["0xa6b910d64a400959"] = "lucia", -- vise-validate: model-hash
+}
 
 local NAT = {
     PLAYER_PED_ID = { "PLAYER::PLAYER_PED_ID", "->h" },
@@ -148,6 +184,26 @@ local NAT = {
     DRUNK_LEVEL = { "PED::_GET_PED_DRUNK_LEVEL", "h->f32" },
     DRUNK_IS = { "PED::_IS_PED_EFFECTIVELY_DRUNK", "h->b" },
     DRUNK_AUDIO = { "AUDIO::SET_PED_IS_DRUNK", "h,b->" },
+    -- When to stay out of the way
+    CUTSCENE = { "ANIMSCENE::_IS_CUTSCENE_PLAYING", "->b" },
+    FADED_OUT = { "CAMERA::IS_SCREEN_FADED_OUT", "->b" },
+    SWITCHING = { "STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS", "->b" },
+    -- Who and where
+    ENTITY_MODEL = { "ENTITY::GET_ENTITY_MODEL", "h->u64" },
+    ENTITY_COORDS = { "ENTITY::GET_ENTITY_COORDS", "h,b->v3" },
+    IN_VEHICLE = { "PED::IS_PED_IN_ANY_VEHICLE", "h,b->b" },
+    -- Time and money
+    CLOCK_HOURS = { "CLOCK::GET_CLOCK_HOURS", "->i32" },
+    CLOCK_MINUTES = { "CLOCK::GET_CLOCK_MINUTES", "->i32" },
+    SET_CLOCK = { "CLOCK::SET_CLOCK_TIME", "i32,i32,i32,b->" },
+    ADD_CASH = { "VISE::_ADD_CASH", "u32,i64->i64" },
+    -- The game's world prompt
+    PROMPT_REGISTER = { "PLAYER::_REGISTER_STANDALONE_INTERACTION", "i32,v3,h,v3,b,b,i32,b->i32" },
+    PROMPT_TEXT = { "VISE::_SET_INTERACTION_PROMPT_TEXT", "i32,buf->" },
+    PROMPT_GRANT = { "PLAYER::_GRANT_INTERACTION", "i32->" },
+    PROMPT_DONE = { "PLAYER::_GET_HAS_INTERACTION_BEEN_COMPLETED", "i32->b" },
+    PROMPT_VALID = { "PLAYER::IS_PLAYER_CONTROL_ON", "i32->b" },
+    PROMPT_REMOVE = { "PLAYER::_UNREGISTER_STANDALONE_INTERACTION", "i32->" },
 }
 
 -- ------------------------------------------------------- SAFE NATIVE CALL ----
@@ -159,10 +215,10 @@ local natOff = {}
 local function N(key, ...)
     if natOff[key] then return nil end
     local spec = NAT[key]
-    local ok, a, b = pcall(vise.native.call, spec[1], spec[2], ...)
+    local ok, a, b, c = pcall(vise.native.call, spec[1], spec[2], ...)
     if ok then
         natFails[key] = 0
-        return a, b
+        return a, b, c
     end
     natFails[key] = (natFails[key] or 0) + 1
     if natFails[key] >= 5 then
@@ -200,8 +256,8 @@ local function rand()
 end
 
 -- ---------------------------------------------------------------- STATE ----
+-- Loaded per character on the first tick (see loadCharacter).
 local sim = Core.new(Data)
-Core.load(sim, vise.storage.get("state"))
 
 local tr = Lang.make("en")
 local langResolved = false
@@ -262,7 +318,78 @@ local G = {
     soundProbe = nil,       -- running sound probe
     subtitle = nil,
     dead = false,
+    char = nil,             -- "jason" | "lucia" | "player" (whose body sim is)
+    paused = false,         -- cutscene / black screen / switch
+    lastClock = nil,        -- game clock in minutes of the day
+    checkupHold = 0,        -- seconds the hold key has been down
+    checkupLock = false,    -- wait for the key to be let go
+    checkupNear = nil,      -- index of the hospital in range
+    checkupNearAt = -1e9,
+    checkupRun = nil,       -- the visit (black screen, doctor)
+    checkupOffer = nil,     -- what the HUD shows
+    prompt = nil,           -- the game's own prompt { id, hospital, text }
+    promptBroken = false,   -- the game prompt is not available: use our own
+    fade = 0,               -- our black screen 0..1 (read by the HUD)
 }
+
+-- ----------------------------------------------------------- CHARACTERS ----
+-- Jason and Lucia each have their own body: tolerance, habit, lungs.
+local function modelKey(model)
+    if type(model) == "string" then
+        local hex = string.lower(model)
+        if string.sub(hex, 1, 2) == "0x" then
+            hex = "0x" .. string.rep("0", 18 - #hex) .. string.sub(hex, 3)
+        end
+        return MODEL_KEYS[hex] or "player"
+    elseif type(model) == "number" then
+        -- An old host might give a (rounded) number.
+        local v = model < 0 and model + 2 ^ 64 or model
+        for hex, key in pairs(MODEL_KEYS) do
+            local h = tonumber(hex)
+            if h and math.abs(h - v) <= h * 1e-12 then return key end
+        end
+    end
+    return "player"
+end
+
+local function saveCharacter()
+    if not G.char or G.autotest then return end
+    vise.storage.set("state_" .. G.char, Core.serialize(sim))
+end
+
+local function freshCharacter(key)
+    sim = Core.new(Data)
+    local start = CONFIG.characterStart[key]
+    if start and next(start) then
+        Core.debugSet(sim, "nicotine", start)
+    end
+end
+
+local function loadCharacter(key)
+    local saved = vise.storage.get("state_" .. key)
+    if saved then
+        sim = Core.new(Data)
+        Core.load(sim, saved)
+        log("character " .. key .. ": progress loaded")
+    else
+        local legacy = vise.storage.get("state")
+        if legacy and not vise.storage.get("state_migrated") then
+            -- Before v1.6 there was one body for everybody: it goes to whoever plays first.
+            sim = Core.new(Data)
+            Core.load(sim, legacy)
+            vise.storage.set("state_migrated", "1")
+            log("character " .. key .. ": took over the progress from before v1.6")
+        else
+            freshCharacter(key)
+            log("character " .. key .. ": new body (tolerance "
+                .. string.format("%.0f", sim.subs.nicotine.tolerance) .. ")")
+        end
+    end
+    G.char = key
+    G.stage = Core.status(sim, "nicotine").stage
+    G.barMax, G.barShown, G.barAlpha = 0, 0, 0
+    saveCharacter()
+end
 
 -- ------------------------------------------------------------- MESSAGES ----
 local function say(text)
@@ -698,8 +825,8 @@ end
 local function handleKeys(ped)
     if vise.input.just_pressed(CONFIG.testSmokeKey) then
         if vise.input.is_down(CONFIG.resetModifierKey) then
-            sim = Core.new(Data)
-            vise.storage.set("state", Core.serialize(sim))
+            freshCharacter(G.char or "player")
+            saveCharacter()
             say(tr("reset"))
         else
             onSmoke("key")
@@ -754,6 +881,256 @@ local function subtitleSnapshot()
     return { text = sub.text, alpha = math.min(1, left / 400) }
 end
 
+-- ------------------------------------------------------- HOSPITAL ----
+local function checkupPrice(lungs)
+    local last = 0
+    for _, p in ipairs(CONFIG.checkupPrices) do
+        last = p[2]
+        if lungs <= p[1] then return p[2] end
+    end
+    return last
+end
+
+local function cashAvailable()
+    if not (vise.native.resolve) then return false end
+    local ok, r = pcall(vise.native.resolve, "VISE::_ADD_CASH")
+    return ok and r ~= nil and r ~= false
+end
+
+-- Takes the money. Returns true when the visit can go ahead.
+local function payCheckup(price)
+    if not cashAvailable() then
+        log("check-up: no money native in this build, the visit is free")
+        return true
+    end
+    local balance = tonumber(N("ADD_CASH", WALLET, 0))
+    if not balance or balance < 0 then
+        log("check-up: could not read the wallet, the visit is free")
+        return true
+    end
+    if balance < price then
+        log("check-up: $" .. price .. " needed, wallet has $" .. balance)
+        say(tr("checkup_noMoney"))
+        return false
+    end
+    local after = tonumber(N("ADD_CASH", WALLET, -price))
+    log("check-up paid: $" .. price .. " (wallet $" .. balance .. " -> $" .. tostring(after) .. ")")
+    return true
+end
+
+local function promptCall(key, ...)
+    if natOff[key] then return false end
+    return pcall(vise.native.call, NAT[key][1], NAT[key][2], ...)
+end
+
+local function removePrompt()
+    local P = G.prompt
+    G.prompt = nil
+    if not P then return end
+    local ok, valid = promptCall("PROMPT_VALID", P.id)
+    if ok and valid == true then promptCall("PROMPT_REMOVE", P.id) end
+end
+
+local function setPromptText(id, text)
+    local b = buffer.create(#text + 1)
+    buffer.writestring(b, 0, text)
+    return promptCall("PROMPT_TEXT", id, b)
+end
+
+-- The game's own "press Y" prompt at the hospital. Returns false if this
+-- build can't do it (then we draw our own and use the hold key).
+local function updateGamePrompt(hIdx, text)
+    if not CONFIG.checkupGamePrompt or G.promptBroken or not buffer then return false end
+    local P = G.prompt
+    if P and P.hospital ~= hIdx then
+        removePrompt()
+        P = nil
+    end
+    if P then
+        local ok, valid = promptCall("PROMPT_VALID", P.id)
+        if not ok or valid ~= true then
+            G.prompt = nil   -- the game dropped it (save load...): make it again
+            P = nil
+        end
+    end
+    if not P then
+        local h = CONFIG.hospitals[hIdx]
+        local def = PROMPT_DEFINITION >= 0x80000000 and PROMPT_DEFINITION - 0x100000000 or PROMPT_DEFINITION
+        local ok, id = promptCall("PROMPT_REGISTER", def, h[1], h[2], h[3], NO_ENTITY, 0, 0, 0,
+            false, false, 0, false)
+        if not ok or type(id) ~= "number" or id == 0 then
+            G.promptBroken = true
+            log("check-up: the game prompt is not available (" .. tostring(id) .. "), using hold "
+                .. CONFIG.checkupHoldKey)
+            return false
+        end
+        local textOk = setPromptText(id, text)
+        local granted = promptCall("PROMPT_GRANT", id)
+        if not granted or not textOk then
+            promptCall("PROMPT_REMOVE", id)
+            G.promptBroken = true
+            log("check-up: the game prompt could not show our text, using hold " .. CONFIG.checkupHoldKey)
+            return false
+        end
+        P = { id = id, hospital = hIdx, text = text, was = false }
+        G.prompt = P
+        log("check-up: game prompt at hospital " .. hIdx)
+    elseif P.text ~= text then
+        setPromptText(P.id, text)
+        P.text = text
+    end
+    return true
+end
+
+local function gamePromptPressed()
+    local P = G.prompt
+    if not P then return false end
+    local ok, done = promptCall("PROMPT_DONE", P.id)
+    local now = ok and done == true
+    local pressed = now and not P.was
+    P.was = now
+    return pressed
+end
+
+local function nearestHospital(ped)
+    local x, y, z = N("ENTITY_COORDS", ped, true)
+    if type(x) == "table" then x, y, z = x.x or x[1], x.y or x[2], x.z or x[3] end
+    if type(x) ~= "number" or type(y) ~= "number" then return nil end
+    z = type(z) == "number" and z or 0
+    local best, bestD = nil, CONFIG.checkupRadius
+    for i, h in ipairs(CONFIG.hospitals) do
+        local dx, dy, dz = x - h[1], y - h[2], (z - h[3]) * 0.5
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if d <= bestD then best, bestD = i, d end
+    end
+    return best, bestD
+end
+
+local function holdDown()
+    local down = vise.input.is_down(CONFIG.checkupHoldKey)
+    if not down and vise.input.pad_is_down then
+        local ok, d = pcall(vise.input.pad_is_down, CONFIG.checkupHoldPad)
+        down = ok and d == true
+    end
+    return down
+end
+
+local function startCheckup()
+    G.checkupRun = { t = 0, before = sim.lungs, applied = false }
+    G.checkupHold = 0
+    removePrompt()
+    log(string.format("check-up started (lungs %.0f)", sim.lungs))
+end
+
+-- The visit: fade to black, the doctor, back. Runs on real time.
+local function runCheckup()
+    local R = G.checkupRun
+    R.t = R.t + G.realDt
+    if not R.applied and R.t >= 1.2 then
+        R.applied = true
+        sim.lungs = math.min(sim.lungs, CONFIG.checkupLeavesAt)
+        local hh, mm = N("CLOCK_HOURS"), N("CLOCK_MINUTES")
+        if hh and mm then
+            N("SET_CLOCK", (hh + CONFIG.checkupHours) % 24, mm, 0, false)
+        end
+        saveCharacter()
+        log(string.format("check-up: lungs %.0f -> %.0f", R.before, sim.lungs))
+    end
+    if R.t >= 3.4 then
+        G.checkupRun = nil
+        G.fade = 0
+        local tier = R.before >= 70 and "doctor_heavy" or R.before >= 40 and "doctor_medium" or "doctor_light"
+        say(pick(tr(tier)))
+        return
+    end
+    if R.t < 1.2 then
+        G.fade = R.t / 1.2
+    elseif R.t < 2.2 then
+        G.fade = 1
+    else
+        G.fade = math.max(0, (3.4 - R.t) / 1.2)
+    end
+end
+
+local function updateCheckup(ped)
+    G.checkupOffer = nil
+    if G.checkupRun then
+        runCheckup()
+        return
+    end
+    local down = holdDown()
+    if G.checkupLock and not down then G.checkupLock = false end
+    if not CONFIG.checkup or sim.lungs <= CONFIG.checkupFrom + 0.5 then
+        G.checkupHold = 0
+        removePrompt()
+        return
+    end
+    -- Where am I? (twice a second is plenty)
+    if G.realMs - G.checkupNearAt >= 500 then
+        G.checkupNearAt = G.realMs
+        local idx = nearestHospital(ped)
+        if idx and N("IN_VEHICLE", ped, false) == true then idx = nil end
+        if idx ~= G.checkupNear then
+            if idx then log("near hospital " .. idx .. " (lungs " .. string.format("%.0f", sim.lungs) .. ")") end
+            G.checkupNear = idx
+        end
+    end
+    local idx = G.checkupNear
+    if not idx then
+        G.checkupHold = 0
+        removePrompt()
+        return
+    end
+    local price = checkupPrice(sim.lungs)
+    local text = string.format(tr("checkup_prompt"), price)
+    if updateGamePrompt(idx, text) then
+        if gamePromptPressed() and payCheckup(price) then startCheckup() end
+        return
+    end
+    -- Our own prompt: hold the key.
+    if down and not G.checkupLock then
+        G.checkupHold = G.checkupHold + G.realDt
+    else
+        G.checkupHold = 0
+    end
+    if G.checkupHold >= CONFIG.checkupHoldSec then
+        G.checkupHold = 0
+        G.checkupLock = true
+        if payCheckup(price) then
+            startCheckup()
+            return
+        end
+    end
+    G.checkupOffer = {
+        text = text,
+        hold = string.format(tr("checkup_hold"), "[" .. CONFIG.checkupHoldKey .. "]"),
+        progress = G.checkupHold / CONFIG.checkupHoldSec,
+    }
+end
+
+-- ------------------------------------------------------------ PAUSE / SLEEP ----
+local function gameBusy()
+    if not CONFIG.pauseInCutscenes then return false end
+    return N("CUTSCENE") == true or N("FADED_OUT") == true or N("SWITCHING") == true
+end
+
+-- A big jump of the game clock (sleeping, waiting, a mission skip) moves the body on.
+local function trackClock()
+    local hh, mm = N("CLOCK_HOURS"), N("CLOCK_MINUTES")
+    if type(hh) ~= "number" or type(mm) ~= "number" then return end
+    local cm = hh * 60 + mm
+    local last = G.lastClock
+    G.lastClock = cm
+    if not last or G.frozen then return end
+    local d = (cm - last) % 1440
+    if d >= 60 and d <= 16 * 60 then
+        local simMin = d / 60 * CONFIG.sleepMinutesPerHour
+        Core.update(sim, simMin * 60)
+        log(string.format("time skip: %d game minutes -> body moved on %.0f min (lungs %.0f, blood %.1f)",
+            d, simMin, sim.lungs, sim.subs.nicotine.level))
+    end
+end
+
 -- ----------------------------------------------------------------- TICK ----
 local function tick(dtHost)
     if not vise.native.available() then return end
@@ -763,6 +1140,15 @@ local function tick(dtHost)
     resolveLanguage()
     if G.ped ~= ped then
         -- New ped (protagonist switch, respawn): reset our applied values.
+        local key = modelKey(N("ENTITY_MODEL", ped))
+        if key ~= G.char then
+            if G.autotest then finishAutotest() end
+            if G.char then
+                saveCharacter()
+                log("switched character: " .. G.char .. " -> " .. key)
+            end
+            loadCharacter(key)
+        end
         G.ped = ped
         G.applied = {}
         G.lastHealth = nil
@@ -788,6 +1174,7 @@ local function tick(dtHost)
     if realDt < 0 or realDt > 1 then realDt = 0 end
     G.realMs = G.realMs + realDt * 1000
     G.realDt = realDt
+    trackClock()
 
     -- Death: keep the addiction, but do nothing to a dead player.
     local dead = N("IS_PLAYER_DEAD", G.pid) == true
@@ -809,6 +1196,26 @@ local function tick(dtHost)
 
     if not G.frozen then Core.update(sim, dt) end
 
+    -- Cutscenes, black screens, character switches: the body keeps going,
+    -- but the mod touches nothing and shows nothing.
+    if not G.checkupRun and gameBusy() then
+        if not G.paused then
+            G.paused = true
+            restoreAll()
+            removePrompt()
+            G.hud = nil
+            G.barAlpha, G.barShown = 0, 0
+            G.checkupHold = 0
+            log("paused (cutscene / black screen / switch)")
+        end
+        G.lastHealth, G.lastFocus = nil, nil
+        return
+    end
+    if G.paused then
+        G.paused = false
+        log("resumed")
+    end
+
     -- ---- read the player ----
     local health = N("GET_ENTITY_HEALTH", ped)
     G.focusOk = N("FOCUS_ENABLED", ped, FOCUS_SLOT) == true
@@ -828,6 +1235,7 @@ local function tick(dtHost)
     end
 
     handleKeys(ped)
+    updateCheckup(ped)
     local smokedNow = G.tLastSmoke ~= smokedBefore
 
     local m = Core.modifiers(sim)
@@ -941,7 +1349,7 @@ local function tick(dtHost)
     G.saveTimer = G.saveTimer + dt
     if G.saveTimer >= CONFIG.saveEverySec and not G.autotest then
         G.saveTimer = 0
-        vise.storage.set("state", Core.serialize(sim))
+        saveCharacter()
     end
 
     -- ---- nicotine bar ----
@@ -1001,6 +1409,7 @@ local function tick(dtHost)
             row = G.barRow or 0, rows = rows },
         probe = G.soundProbe and G.soundProbe.text or nil,
         subtitle = subtitleSnapshot(),
+        checkup = G.checkupOffer,
     }
 end
 
@@ -1041,6 +1450,7 @@ local function panelLines(h)
         add("Last preset: " .. G.preset, "dim")
     end
     if G.frozen then add("Addiction clock FROZEN (NUMPAD0)", "warn") end
+    add("Character: " .. tostring(G.char) .. (G.checkupNear and ("   near hospital " .. G.checkupNear) or ""), "dim")
     add("BODY", "head")
     add(string.format("Nicotine in blood   %.0f   (craving below %.0f)", st.level, st.threshold))
     add(string.format("Tolerance           %.0f/100 (a cig works %s)", st.tolerance, pct(st.effectiveness)))
@@ -1129,14 +1539,32 @@ local function drawSubtitle(sub, w, hgt)
     vise.ui.draw_text(x, y, sub.text, 1, 1, 1, a)
 end
 
+-- Our own check-up prompt (only when the game's prompt is not available).
+local function drawCheckupOffer(c, w, hgt)
+    if not c then return end
+    local k = hgt / 1080
+    local bw, bh = 300 * k, 58 * k
+    local x, y = w - bw - 40 * k, hgt * 0.72
+    vise.ui.draw_rect(x, y, bw, bh, 0, 0, 0, 0.6, 4 * k)
+    vise.ui.draw_text(x + 14 * k, y + 8 * k, c.text, 1, 1, 1, 1)
+    vise.ui.draw_text(x + 14 * k, y + 30 * k, c.hold, 0.85, 0.85, 0.85, 1)
+    if c.progress > 0 then
+        vise.ui.draw_rect(x, y + bh - 4 * k, bw * math.min(c.progress, 1), 4 * k, 1, 1, 1, 0.9)
+    end
+end
+
 if vise.ui and vise.ui.on_hud then
     vise.ui.on_hud(function()
-        local h = G.hud
-        if not h then return end
         local w, hgt = vise.ui.viewport_size()
         if not w or w <= 0 then return end
+        local fade = G.fade
+        local h = G.hud
+        if not h then
+            if fade > 0 then vise.ui.draw_rect(0, 0, w, hgt, 0, 0, 0, fade) end
+            return
+        end
         drawNicotineBar(h.bar, w, hgt)
-        drawSubtitle(h.subtitle, w, hgt)
+        drawCheckupOffer(h.checkup, w, hgt)
         if h.probe then
             vise.ui.draw_rect(w * 0.5 - 260, hgt * 0.12 - 6, 520, 30, 0, 0, 0, 0.7, 4)
             vise.ui.draw_text(w * 0.5 - 250, hgt * 0.12, h.probe, 1, 0.85, 0.4, 1)
@@ -1165,6 +1593,8 @@ if vise.ui and vise.ui.on_hud then
             vise.ui.draw_rect(x - 8, y - 4, 250, 26, 0, 0, 0, 0.45, 6)
             vise.ui.draw_text(x, y, h.label, c[1], c[2], c[3], 1)
         end
+        if fade > 0 then vise.ui.draw_rect(0, 0, w, hgt, 0, 0, 0, fade) end
+        drawSubtitle(h.subtitle, w, hgt)
     end)
 end
 
@@ -1183,9 +1613,10 @@ vise.on_unload(function(reason)
         sim = Core.new(Data)
         Core.load(sim, A.saved)
     end
-    vise.storage.set("state", Core.serialize(sim))
+    saveCharacter()
     if reason ~= "shutdown" then
         pcall(restoreAll)
+        pcall(removePrompt)
     end
 end)
 
@@ -1197,6 +1628,4 @@ vise.events.on("substances:use", function(payload)
     end
 end)
 
-log("v" .. VERSION .. " loaded. Saved nicotine " .. string.format("%.1f", sim.subs.nicotine.level)
-    .. ", dependence " .. string.format("%.1f", sim.subs.nicotine.dependence)
-    .. ". END = debug panel.")
+log("v" .. VERSION .. " loaded. Progress is per character (loaded when you take control). END = debug panel.")
