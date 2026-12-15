@@ -18,7 +18,7 @@ local function newSubstanceState()
         level = 0,
         tolerance = 0,
         dependence = 0,
-        buzzes = {},              -- { { left = seconds, total = seconds } }
+        rush = 0,                 -- fresh nicotine "kick" (fast, drives the buzz)
         minSinceBuzzDose = 1e9,   -- minutes since the last product that gives a buzz
         doses = 0,                -- lifetime count
     }
@@ -48,6 +48,7 @@ function Core.serialize(self)
             tolerance = s.tolerance,
             dependence = s.dependence,
             minSinceBuzzDose = s.minSinceBuzzDose,
+            rush = s.rush,
             doses = s.doses,
         }
     end
@@ -66,6 +67,7 @@ function Core.load(self, saved)
                 s.tolerance = tonumber(sv.tolerance) or 0
                 s.dependence = tonumber(sv.dependence) or 0
                 s.minSinceBuzzDose = tonumber(sv.minSinceBuzzDose) or 1e9
+                s.rush = tonumber(sv.rush) or 0
                 s.doses = tonumber(sv.doses) or 0
             end
         end
@@ -79,8 +81,15 @@ function Core.effectiveness(self, subId)
     return 1 - def.toleranceMaxReduction * clamp(s.tolerance, 0, 100) / 100
 end
 
+-- How much fresh kick you need to feel a buzz (grows with tolerance).
+function Core.kickNeeded(self, subId)
+    local def = self.data.substances[subId]
+    local tol = clamp(self.subs[subId].tolerance, 0, 100) / 100
+    return def.buzzKickAt + (def.buzzKickAtMaxTol - def.buzzKickAt) * tol
+end
+
 -- Debug: put a substance straight into a given state.
--- opts = { level, tolerance, dependence, lungs, buzzSec }
+-- opts = { level, tolerance, dependence, lungs, rush }
 function Core.debugSet(self, subId, opts)
     local s = self.subs[subId]
     if not s then return end
@@ -88,13 +97,8 @@ function Core.debugSet(self, subId, opts)
     if opts.tolerance then s.tolerance = clamp(opts.tolerance, 0, 100) end
     if opts.dependence then s.dependence = clamp(opts.dependence, 0, 100) end
     if opts.lungs then self.lungs = clamp(opts.lungs, 0, 100) end
-    s.buzzes = {}
-    if opts.buzzSec and opts.buzzSec > 0 then
-        table.insert(s.buzzes, { left = opts.buzzSec, total = opts.buzzSec })
-        s.minSinceBuzzDose = 0
-    else
-        s.minSinceBuzzDose = 1e9
-    end
+    s.rush = opts.rush or 0
+    s.minSinceBuzzDose = s.rush > 0 and 0 or 1e9
 end
 
 -- The player takes a product. Returns a small report for messages.
@@ -113,8 +117,7 @@ function Core.use(self, productId)
 
     if p.buzz then
         s.minSinceBuzzDose = 0
-        local dur = def.buzzDurationSec * (p.buzzDurationMult or 1)
-        table.insert(s.buzzes, { left = dur, total = dur })
+        s.rush = s.rush + p.dose * (p.rushMult or 1)
     end
     if (p.lungDamage or 0) > 0 then
         self.lungs = clamp(self.lungs + p.lungDamage, 0, 100)
@@ -148,13 +151,9 @@ function Core.update(self, dtSec)
         if s.minSinceBuzzDose >= def.dependenceDecayDelayMin then
             s.dependence = clamp(s.dependence - def.dependenceDecayPerMin * dtMin, 0, 100)
         end
-        -- Buzzes run out.
-        local keep = {}
-        for _, b in ipairs(s.buzzes) do
-            b.left = b.left - dtSec
-            if b.left > 0 then table.insert(keep, b) end
-        end
-        s.buzzes = keep
+        -- The kick fades fast.
+        s.rush = s.rush * (0.5 ^ (dtMin / def.rushHalfLifeMin))
+        if s.rush < 0.01 then s.rush = 0 end
     end
 
     -- Lungs recover slowly after a long time without smoking.
@@ -172,15 +171,10 @@ function Core.status(self, subId)
 
     local threshold = s.dependence * def.cravingScale
 
-    -- Buzz: only while a recent dose is "kicking in" (fades over its last
-    -- third), and as strong as the nicotine you have above what you need,
-    -- reduced by tolerance.
-    local recent = 0
-    for _, b in ipairs(s.buzzes) do
-        recent = math.max(recent, clamp(b.left / (b.total / 3), 0, 1))
-    end
-    local above = clamp((s.level - threshold) / def.buzzFullAbove, 0, def.buzzMaxStack)
-    local buzz = recent * above * Core.effectiveness(self, subId)
+    -- Buzz: the fresh kick above what you are used to. Tolerance raises the
+    -- bar, so the same cigarette pegs shorter and softer as you get used to it.
+    local kickNeeded = Core.kickNeeded(self, subId)
+    local buzz = clamp((s.rush - kickNeeded) / def.buzzFullAbove, 0, def.buzzMaxStack)
 
     -- Craving / withdrawal.
     local need = 0
@@ -216,6 +210,8 @@ function Core.status(self, subId)
         tolerance = s.tolerance,
         dependence = s.dependence,
         effectiveness = Core.effectiveness(self, subId),
+        rush = s.rush,
+        kickNeeded = kickNeeded,
     }
 end
 

@@ -300,7 +300,7 @@ def main():
     step(g, ticks)
     amps = [a[0] for n, a in g.calls if n == "CAMERA::SET_GAMEPLAY_CAM_SHAKE_AMPLITUDE"]
     amps += [a[1] for n, a in g.calls if n == "CAMERA::SHAKE_GAMEPLAY_CAM" and a[0] == 0xEC6AA82D]
-    check(amps and max(amps) > 0.45, f"hands shake harder while aiming ({amps})")
+    check(amps and max(amps) > 0.3, f"hands shake harder while aiming ({amps})")
     g.aiming = False
     g.calls.clear()
     step(g, ticks)

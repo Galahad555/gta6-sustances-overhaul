@@ -14,39 +14,53 @@ M.substances = {
     nicotine = {
         label = "Nicotine",
 
+        -- Two numbers move after each cigarette:
+        --   * blood level: what your body has. Slow. Drives craving,
+        --     withdrawal and overdose.
+        --   * kick (rush): the fresh hit. Fast. Drives the buzz.
+        -- A cigarette adds its dose (40) to both.
+
         -- Blood level (0..100+): halves every halfLifeMin minutes.
         halfLifeMin = 10,
 
         -- What your body asks for: threshold = dependence * cravingScale.
-        -- Dependence 0 -> you never crave. Dependence 100 -> you crave below 50.
-        cravingScale = 0.5,
-        -- Below this dependence you never get craving, whatever the level.
-        cravingMinDependence = 10,
+        -- Dependence 40 (about 20 cigarettes) -> you crave below 16, which is
+        -- ~13 min after a cigarette. Dependence 100 -> you crave below 40.
+        cravingScale = 0.4,
+        -- Below this dependence you never crave (about 8 cigarettes).
+        cravingMinDependence = 15,
         -- Deficit (0..1 of the threshold) at which craving becomes withdrawal.
         withdrawalAt = 0.5,
 
-        -- Tolerance (0..100): grows with each dose, fades when you stop.
-        toleranceGainPerDose = 6,
-        toleranceDecayPerMin = 1 / 3,
+        -- Tolerance (0..100): +4 per cigarette, fades 4 points per hour.
+        toleranceGainPerDose = 4,
+        toleranceDecayPerMin = 1 / 15,
         -- How much of the effect tolerance can take away (0.7 = at 100 it works at 30%).
         toleranceMaxReduction = 0.7,
 
-        -- Dependence (0..100): grows slowly, fades very slowly and only while
-        -- you have not taken a "buzz" product for dependenceDecayDelayMin minutes.
-        dependenceGainPerDose = 4,
-        dependenceDecayPerMin = 1 / 5,
-        dependenceDecayDelayMin = 30,
+        -- Dependence (0..100): +2 per cigarette (10 cigarettes = 20, a minimal
+        -- habit; 20 cigarettes = 40, a smoker). It only fades after
+        -- dependenceDecayDelayMin minutes without smoking, 2 points per hour.
+        dependenceGainPerDose = 2,
+        dependenceDecayPerMin = 1 / 30,
+        dependenceDecayDelayMin = 60,
 
-        -- Buzz after a dose that gives one. Its strength depends on how much
-        -- nicotine you have ABOVE what your body needs (the craving threshold):
-        -- buzzFullAbove over the threshold = full buzz, more stacks up to
-        -- buzzMaxStack. Smoking in withdrawal mostly just makes you feel normal.
-        buzzDurationSec = 120,
+        -- Buzz. The kick halves every rushHalfLifeMin minutes; you feel a buzz
+        -- while it is above buzzKickAt (no tolerance) .. buzzKickAtMaxTol
+        -- (tolerance 100). With a 40 kick that means:
+        --   first cigarettes ~4.5 min, tolerance 35 ~2.5 min,
+        --   tolerance 65 ~1.7 min, tolerance 100 ~1 min.
+        -- Two in a row stack: stronger and ~1.5 min longer.
+        rushHalfLifeMin = 1.5,
+        buzzKickAt = 5,
+        buzzKickAtMaxTol = 25,
+        -- Kick above the needed one that gives a full-strength buzz.
         buzzFullAbove = 35,
         buzzMaxStack = 1.5,
 
-        -- Overdose: level above overdoseAt (+ tolerance * overdoseTolBonus).
-        overdoseAt = 110,
+        -- Overdose: blood level above overdoseAt (+ tolerance * overdoseTolBonus).
+        -- Clean: 3 in a row. Experienced (tolerance 65): about 4 in a row.
+        overdoseAt = 100,
         overdoseTolBonus = 0.3,
         -- Level over the limit that means full-strength overdose.
         overdoseRange = 40,
@@ -90,7 +104,7 @@ M.products = {
         substance = "nicotine",
         dose = 55,
         buzz = true,
-        buzzDurationMult = 2.0,
+        rushMult = 0.7,        -- slower, longer smoke: softer kick
         dependenceMult = 1.2,
         toleranceMult = 1.0,
         lungDamage = 2.5,
@@ -100,7 +114,7 @@ M.products = {
         substance = "nicotine",
         dose = 15,
         buzz = true,
-        buzzDurationMult = 0.5,
+        rushMult = 0.6,
         dependenceMult = 0.8,
         toleranceMult = 0.6,
         lungDamage = 0.3,

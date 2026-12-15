@@ -1,5 +1,5 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v1.0: cigarettes
+-- Substances Overhaul (GTA VI, VISE Luau) - v1.1: cigarettes
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
 --   * Buzz: Focus drains slower while you use it. The more nicotine you have
@@ -74,7 +74,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.0"
+local VERSION = "1.1"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -481,12 +481,12 @@ end
 -- ---------------------------------------------------------------- DEBUG ----
 local PRESETS = {
     { name = "Clean (no nicotine)", level = 0, tolerance = 0, dependence = 0, lungs = 0 },
-    { name = "Buzz", level = 40, tolerance = 10, dependence = 20, lungs = 5, buzzSec = 120 },
+    { name = "Buzz", level = 40, tolerance = 10, dependence = 20, lungs = 5, rush = 40 },
     { name = "Craving", level = 20, tolerance = 30, dependence = 60, lungs = 10 },
     { name = "Withdrawal (moderate)", level = 10, tolerance = 40, dependence = 60, lungs = 15 },
     { name = "Withdrawal (severe)", level = 0, tolerance = 60, dependence = 100, lungs = 20 },
     { name = "Overdose (chain smoking)", level = 150, tolerance = 20, dependence = 30, lungs = 10 },
-    { name = "Heavy smoker, buzzed", level = 60, tolerance = 90, dependence = 80, lungs = 40, buzzSec = 120 },
+    { name = "Heavy smoker, buzzed", level = 60, tolerance = 90, dependence = 80, lungs = 40, rush = 40 },
     { name = "Wrecked lungs", level = 40, tolerance = 40, dependence = 40, lungs = 95 },
 }
 
@@ -523,11 +523,7 @@ end
 
 local function startAutotest(ped)
     local saved = Core.serialize(sim)
-    local buzzes = {}
-    for _, b in ipairs(sim.subs.nicotine.buzzes or {}) do
-        table.insert(buzzes, { left = b.left, total = b.total })
-    end
-    G.autotest = { step = 0, nextAt = 0, saved = saved, buzzes = buzzes, wasFrozen = G.frozen }
+    G.autotest = { step = 0, nextAt = 0, saved = saved, wasFrozen = G.frozen }
     G.frozen = true
     log("AUTOTEST start (" .. #PRESETS .. " steps x " .. CONFIG.autoTestStepSec .. " s). Use Focus during the steps to measure drain.")
     -- Focus write test: half bar, read, put it back.
@@ -547,7 +543,6 @@ local function finishAutotest()
     G.autotest = nil
     sim = Core.new(Data)
     Core.load(sim, A.saved)
-    sim.subs.nicotine.buzzes = A.buzzes
     G.frozen = A.wasFrozen
     G.preset = nil
     log(string.format("AUTOTEST done. Health refund works: %s. Focus writes: %s. Drunk walk: %s. Real state restored.",
@@ -827,7 +822,7 @@ local function panelLines(h)
     add(string.format("Cigarettes smoked   %d%s", h.doses, h.puffs > 0 and ("  (puffs now: " .. h.puffs .. ")") or ""))
     add("EFFECTS NOW", "head")
     add(string.format("Focus drain speed   x%.2f   refills by itself: %s", m.focusDrainMult, m.focusRegen and "yes" or "NO"))
-    add(string.format("High strength       %s", pct(st.buzz)))
+    add(string.format("High strength       %s   (kick %.0f, needs %.0f)", pct(st.buzz), st.rush, st.kickNeeded))
     add(string.format("Focus bar           %s / %s", h.focus and string.format("%.1f", h.focus) or "-",
         G.focusMax and string.format("%.0f", G.focusMax) or "?"))
     add(string.format("Shaking hands       %s%s", pct(m.aimTremor), h.aiming and "  (aiming)" or ""))
