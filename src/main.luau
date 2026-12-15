@@ -1,11 +1,11 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v0.2: cigarettes
+-- Substances Overhaul (GTA VI, VISE Luau) - v0.3: cigarettes
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
 --   * Short buzz: Focus drains slower, boosted Focus, steadier hands.
 --   * Tolerance: each cigarette works a little less.
 --   * Dependence: if you don't smoke, craving and then withdrawal
---     (shaky aim, Focus drains faster and does not refill by itself).
+--     (shaky aim, and Focus cuts out after a few seconds).
 --   * Chain smoking: dizziness.
 --   * Lungs: damage builds up -> coughing, slower stamina and health regen.
 --
@@ -36,16 +36,21 @@ local CONFIG = {
     -- 0.85 = the immediate loss stays at 15%; the real cost is the long-term damage.
     vanillaHealthRefund = 0.85,
 
-    -- Detecting the game's cigarette: a chain of small health drops (puffs).
+    -- Detecting the game's cigarette: a "smoking session" of small health
+    -- drops (puffs). The game takes 3 health per puff, with pauses of up to a
+    -- few seconds (longer if you walk), and raises Focus at the end.
     autoDetect = true,
-    puffMaxDrop = 6,         -- a puff costs at most this much health (the game uses 3)
-    puffMaxGapMs = 1600,     -- puffs in a chain are at most this far apart
-    puffMemoryMs = 20000,    -- the first puff can come this long before the chain
-    puffsToConfirm = 4,      -- a chain this long is a cigarette
-    liveRefundFrom = 3,      -- start giving health back from this puff on
-    chainEndMs = 2500,       -- no puff for this long = the cigarette is over
-    detectFocusRise = 0.5,   -- a Focus rise during/after a chain also confirms it
+    puffMaxDrop = 6,         -- a puff costs at most this much health
+    sessionGapMs = 9000,     -- no puff for this long = the session is over
+    liveRefundFrom = 2,      -- start giving health back from this puff on
+    puffsToConfirm = 5,      -- without a Focus rise, this many puffs = a cigarette
+    detectFocusRise = 0.5,   -- a Focus rise during a session confirms it
     detectCooldownMs = 8000, -- never count two cigarettes closer than this
+
+    -- In withdrawal you cannot hold Focus for long: it cuts out after
+    -- focusHoldMaxSec at the start of withdrawal, down to focusHoldMinSec at full.
+    focusHoldMaxSec = 8,
+    focusHoldMinSec = 2,
 
     -- Tremor and dizziness (amplitude of the game's camera shake).
     tremorMaxAmplitude = 0.6,
@@ -61,7 +66,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "0.2"
+local VERSION = "0.3"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -80,6 +85,8 @@ local NAT = {
     FOCUS_CHANGE = { "0x8C63A2329E25363C", "h,i32,f32,b,b->" },
     FOCUS_SET = { "0x74C5D2DAF356C98E", "h,i32,f32->" },
     FOCUS_BOOST = { "0x21568C7116B0B85B", "h,b,b->" },
+    FOCUS_ACTIVE = { "PLAYER::IS_SPECIAL_ABILITY_ACTIVE", "h,i32->b" },
+    FOCUS_DEACTIVATE = { "PLAYER::_SPECIAL_ABILITY_DEACTIVATE", "h,i32,b->" },
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
     SHAKE = { "CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32->" },
@@ -142,8 +149,9 @@ local G = {
     focusOk = false,
     nowMs = 0,
     tLastSmoke = -1e9,
-    -- puff tracking
-    puffs = {},            -- { { t = ms, d = hp, refunded = hp } }
+    session = nil,         -- current smoking session (see trackPuffs)
+    focusActiveSince = nil,
+    focusLostMsgAt = -1e9,
     tFocusRise = -1e9,
     -- what works in this game build (learned while playing)
     healthSetWorks = nil,  -- nil = unknown, true/false after the first try
@@ -181,8 +189,9 @@ local function resolveLanguage()
     local lang = CONFIG.language
     if lang == "auto" then
         local id = N("GET_LANGUAGE")
-        lang = (id and Lang.byGameLanguage[id]) or "en"
-        vise.log(TAG .. "game language id " .. tostring(id) .. " -> " .. lang)
+        lang = Lang.fromGameId(id) or "en"
+        vise.log(TAG .. "game language id " .. tostring(id) .. " -> " .. lang
+            .. (Lang.fromGameId(id) and "" or " (unknown id, using English; please report it)"))
     end
     tr = Lang.make(lang)
 end
@@ -236,91 +245,66 @@ local function onSmoke(source)
     vise.events.emit("substances:used", { product = "cigarette", effectiveness = r.effectiveness })
 end
 
--- Puffs that belong to the current chain (newest last).
-local function currentChain()
-    local chain = {}
-    local n = #G.puffs
-    if n == 0 then return chain end
-    table.insert(chain, 1, G.puffs[n])
-    local i = n - 1
-    -- Puffs close together.
-    while i >= 1 and G.puffs[i + 1].t - G.puffs[i].t <= CONFIG.puffMaxGapMs do
-        table.insert(chain, 1, G.puffs[i])
-        i = i - 1
+-- A smoking session: { start, lastPuff, puffs, lost, refunded }.
+local function refundSession(ped, S)
+    local due = math.floor(S.lost * CONFIG.vanillaHealthRefund + 0.5)
+    local owed = due - S.refunded
+    if owed > 0 then
+        giveHealth(ped, owed)
+        S.refunded = due
     end
-    -- The first puff often comes a while before the rest (lighting up):
-    -- allow one earlier puff once the chain is clearly smoking.
-    if i >= 1 and #chain >= 2 and G.puffs[n].t - G.puffs[i].t <= CONFIG.puffMemoryMs then
-        table.insert(chain, 1, G.puffs[i])
-    end
-    return chain
 end
 
-local function finishCigarette(ped, source)
-    local chain = currentChain()
-    if G.nowMs - G.tLastSmoke >= CONFIG.detectCooldownMs then
-        onSmoke(source)
+local function closeSession(ped, confirmed)
+    local S = G.session
+    G.session = nil
+    if not S then return end
+    if confirmed then
+        refundSession(ped, S)
+        if G.nowMs - G.tLastSmoke >= CONFIG.detectCooldownMs then
+            onSmoke("game")
+        end
+    elseif S.refunded > 0 then
+        -- Not a cigarette after all: take back what we gave.
+        local hp = N("GET_ENTITY_HEALTH", ped)
+        if hp then
+            local v = math.max(1, hp - S.refunded)
+            N("SET_ENTITY_HEALTH", ped, v, NULL_U64, NULL_U64, false, false)
+            G.lastHealth = v
+        end
+        vise.log(TAG .. "small damage was not a cigarette (" .. S.puffs .. " drops)")
     end
-    -- Give back what is still owed from every puff of this cigarette.
-    local owed = 0
-    for _, p in ipairs(chain) do
-        local due = math.floor(p.d * CONFIG.vanillaHealthRefund + 0.5)
-        owed = owed + (due - p.refunded)
-        p.refunded = due
-    end
-    if owed > 0 then giveHealth(ped, owed) end
-    G.puffs = {}
 end
 
--- Called every tick with the health change. Returns true if a cigarette ended.
+-- Called every tick with the current health.
 local function trackPuffs(ped, health)
     if not health or not G.lastHealth then return end
     local drop = G.lastHealth - health
 
     if drop > 0 and drop <= CONFIG.puffMaxDrop then
-        table.insert(G.puffs, { t = G.nowMs, d = drop, refunded = 0 })
-        -- forget puffs that are too old
-        local keep = {}
-        for _, p in ipairs(G.puffs) do
-            if G.nowMs - p.t <= CONFIG.puffMemoryMs then table.insert(keep, p) end
+        local S = G.session
+        if not S then
+            S = { start = G.nowMs, lastPuff = G.nowMs, puffs = 0, lost = 0, refunded = 0 }
+            G.session = S
         end
-        G.puffs = keep
-
-        -- Live refund once it clearly looks like smoking.
-        local chain = currentChain()
-        if #chain >= CONFIG.liveRefundFrom then
-            local owed = 0
-            for _, p in ipairs(chain) do
-                local due = math.floor(p.d * CONFIG.vanillaHealthRefund + 0.5)
-                owed = owed + (due - p.refunded)
-                p.refunded = due
-            end
-            giveHealth(ped, owed)
+        S.puffs = S.puffs + 1
+        S.lost = S.lost + drop
+        S.lastPuff = G.nowMs
+        if S.puffs >= CONFIG.liveRefundFrom then
+            refundSession(ped, S)
         end
-    elseif drop > CONFIG.puffMaxDrop then
-        -- Real damage (shot, fall...): that is not smoking.
-        G.puffs = {}
+    elseif drop > CONFIG.puffMaxDrop and G.session then
+        -- Real damage (shot, fall...) interrupts: close what we have.
+        closeSession(ped, G.session.puffs >= CONFIG.puffsToConfirm)
+        return
     end
 
-    if #G.puffs == 0 then return end
-    local last = G.puffs[#G.puffs]
-    local chain = currentChain()
-    local focusConfirms = G.nowMs - G.tFocusRise <= CONFIG.chainEndMs and #chain >= 2
-    local ended = G.nowMs - last.t >= CONFIG.chainEndMs
-    if focusConfirms or (ended and #chain >= CONFIG.puffsToConfirm) then
-        finishCigarette(ped, "game")
-    elseif ended then
-        -- Too short to be a cigarette: take back anything we refunded.
-        local back = 0
-        for _, p in ipairs(G.puffs) do back = back + p.refunded end
-        if back > 0 then
-            local hp = N("GET_ENTITY_HEALTH", ped)
-            if hp then
-                N("SET_ENTITY_HEALTH", ped, math.max(1, hp - back), NULL_U64, NULL_U64, false, false)
-                G.lastHealth = math.max(1, hp - back)
-            end
-        end
-        G.puffs = {}
+    local S = G.session
+    if not S then return end
+    if G.tFocusRise >= S.start and S.puffs >= 2 then
+        closeSession(ped, true)
+    elseif G.nowMs - S.lastPuff >= CONFIG.sessionGapMs then
+        closeSession(ped, S.puffs >= CONFIG.puffsToConfirm)
     end
 end
 
@@ -396,7 +380,7 @@ local function tick(dtHost)
         G.lastHealth = nil
         G.lastFocus = nil
         G.boostOurs = false
-        G.puffs = {}
+        G.session = nil
     end
     G.pid = N("GET_PLAYER_INDEX") or 0
 
@@ -418,7 +402,7 @@ local function tick(dtHost)
         if not G.dead then restoreAll() end
         G.dead = true
         G.lastHealth, G.lastFocus = nil, nil
-        G.puffs = {}
+        G.session = nil
         return
     end
     G.dead = false
@@ -486,6 +470,27 @@ local function tick(dtHost)
         G.boostOurs = false
     end
 
+    -- ---- withdrawal: Focus cuts out early ----
+    local stNow = Core.status(sim, "nicotine")
+    local active = G.focusOk and N("FOCUS_ACTIVE", ped, FOCUS_SLOT) == true
+    if active then
+        G.focusActiveSince = G.focusActiveSince or G.nowMs
+        if stNow.withdrawal > 0.15 then
+            local hold = CONFIG.focusHoldMaxSec
+                - (CONFIG.focusHoldMaxSec - CONFIG.focusHoldMinSec) * stNow.withdrawal
+            if G.nowMs - G.focusActiveSince >= hold * 1000 then
+                N("FOCUS_DEACTIVATE", ped, FOCUS_SLOT, false)
+                G.focusActiveSince = nil
+                if G.nowMs - G.focusLostMsgAt > 30000 then
+                    say(pick(tr("focusLost")))
+                    G.focusLostMsgAt = G.nowMs
+                end
+            end
+        end
+    else
+        G.focusActiveSince = nil
+    end
+
     -- ---- stamina and health regen ----
     setIfChanged("stamRe", m.staminaRechargeMult, 0.02, function(v) N("STAMINA_RECHARGE", ped, v) end)
     setIfChanged("hpRe", m.healthRechargeMult, 0.02, function(v) N("HEALTH_RECHARGE", ped, v) end)
@@ -549,7 +554,7 @@ local function tick(dtHost)
         tremor = m.aimTremor,
         aiming = aiming,
         doses = sim.subs.nicotine.doses,
-        puffs = #G.puffs,
+        puffs = G.session and G.session.puffs or 0,
         healthSet = G.healthSetWorks,
         focusDown = G.focusDownWorks,
     }

@@ -9,6 +9,7 @@ local M = {}
 
 M.texts = {
     en = {
+        focusLost = { "Can't... focus... need a smoke.", "Losing it... hands won't stop shaking." },
         buzz = { "Ahh... that hits the spot.", "Damn, I needed that." },
         buzzWeak = { "Can barely feel it anymore...", "These used to hit way harder." },
         craving = { "I could really use a smoke...", "Man, I'm dying for a cig." },
@@ -24,6 +25,7 @@ M.texts = {
         hud_overdose = "Nicotine: dizzy",
     },
     es = {
+        focusLost = { "No me puedo concentrar... necesito un pucho.", "Se me va... no paro de temblar." },
         buzz = { "Ahh... qué bien que pega.", "Uff, lo necesitaba." },
         buzzWeak = { "Ya ni lo siento...", "Antes me pegaba mucho más." },
         craving = { "Necesito un pucho...", "Me muero por un faso." },
@@ -39,6 +41,7 @@ M.texts = {
         hud_overdose = "Nicotina: mareado",
     },
     pt = {
+        focusLost = { "Não consigo... focar... preciso fumar.", "Tô perdendo o foco... não para de tremer." },
         buzz = { "Ahh... isso que é vida.", "Caramba, eu tava precisando." },
         buzzWeak = { "Nem sinto mais nada...", "Antes batia bem mais forte." },
         craving = { "Tô precisando de um cigarrinho...", "Tô morrendo por um cigarro." },
@@ -54,6 +57,7 @@ M.texts = {
         hud_overdose = "Nicotina: zonzo",
     },
     fr = {
+        focusLost = { "J'arrive pas... à me concentrer... il me faut une clope.", "Ça m'échappe... je tremble trop." },
         buzz = { "Ahh... ça fait du bien.", "Putain, j'en avais besoin." },
         buzzWeak = { "Je sens presque plus rien...", "Avant ça tapait beaucoup plus." },
         craving = { "Je me grillerais bien une clope...", "Je crève d'envie d'une clope." },
@@ -69,6 +73,7 @@ M.texts = {
         hud_overdose = "Nicotine : étourdi",
     },
     de = {
+        focusLost = { "Kann mich... nicht konzentrieren... brauch 'ne Kippe.", "Ich verlier's... das Zittern hört nicht auf." },
         buzz = { "Ahh... das tut gut.", "Mann, das hab ich gebraucht." },
         buzzWeak = { "Ich merk kaum noch was...", "Früher hat das viel mehr reingeknallt." },
         craving = { "Ich bräuchte echt 'ne Kippe...", "Ich sterbe für 'ne Kippe." },
@@ -84,6 +89,7 @@ M.texts = {
         hud_overdose = "Nikotin: schwindlig",
     },
     it = {
+        focusLost = { "Non riesco... a concentrarmi... mi serve una paglia.", "Lo perdo... non smetto di tremare." },
         buzz = { "Ahh... ci voleva proprio.", "Cavolo, ne avevo bisogno." },
         buzzWeak = { "Non la sento quasi più...", "Prima mi prendeva molto di più." },
         craving = { "Mi farei proprio una paglia...", "Muoio dalla voglia di una sigaretta." },
@@ -99,6 +105,7 @@ M.texts = {
         hud_overdose = "Nicotina: stordito",
     },
     pl = {
+        focusLost = { "Nie mogę... się skupić... muszę zapalić.", "Tracę to... ręce mi latają." },
         buzz = { "Ahh... od razu lepiej.", "Kurde, tego mi było trzeba." },
         buzzWeak = { "Już prawie nic nie czuję...", "Kiedyś to bardziej wchodziło." },
         craving = { "Zapaliłbym szluga...", "Umieram bez fajki." },
@@ -114,6 +121,7 @@ M.texts = {
         hud_overdose = "Nikotyna: zawroty",
     },
     ru = {
+        focusLost = { "Не могу... сосредоточиться... надо закурить.", "Срывает... руки не перестают трястись." },
         buzz = { "Ааах... вот это кайф.", "Блин, как же мне это было нужно." },
         buzzWeak = { "Уже почти не вставляет...", "Раньше вставляло куда сильнее." },
         craving = { "Щас бы сигаретку...", "Умираю, как курить хочу." },
@@ -130,13 +138,23 @@ M.texts = {
     },
 }
 
--- Game language id (LOCALIZATION::GET_CURRENT_LANGUAGE) -> our language.
--- Same order as the RAGE engine's eLanguage; Asian languages fall back to English
--- until someone adds them.
-M.byGameLanguage = {
+-- In GTA VI, LOCALIZATION::GET_CURRENT_LANGUAGE returns a hash, not an index.
+-- Known hashes go here. The mod logs the hash it sees, so players of other
+-- languages can report theirs ("game language id <number>" in vise.log).
+M.byGameLanguageHash = {
+    [-1550563088] = "en",
+}
+
+-- Old RAGE eLanguage indexes, in case a build returns those instead.
+M.byGameLanguageIndex = {
     [0] = "en", [1] = "fr", [2] = "de", [3] = "it", [4] = "es", [5] = "pt",
     [6] = "pl", [7] = "ru", [11] = "es",
 }
+
+function M.fromGameId(id)
+    if type(id) ~= "number" then return nil end
+    return M.byGameLanguageHash[id] or M.byGameLanguageIndex[id]
+end
 
 -- Returns a lookup function: t("buzz") -> string or list.
 function M.make(lang)

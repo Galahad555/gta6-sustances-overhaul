@@ -18,7 +18,8 @@ class Game:
         self.timer = 0
         self.health = 130
         self.focus = 10.0
-        self.language = 0
+        self.language = -1550563088  # what GTA VI returned for English
+        self.focus_active = False
         self.aiming = False
         self.calls = []
         self.logs = []
@@ -52,6 +53,11 @@ class Game:
             return None
         if name == "0x74C5D2DAF356C98E":  # focus set
             self.focus = max(0.0, min(100.0, args[2]))
+            return None
+        if name == "PLAYER::IS_SPECIAL_ABILITY_ACTIVE":
+            return self.focus_active
+        if name == "PLAYER::_SPECIAL_ABILITY_DEACTIVATE":
+            self.focus_active = False
             return None
         if name == "LOCALIZATION::GET_CURRENT_LANGUAGE":
             return self.language
@@ -152,6 +158,29 @@ def main():
     check(any("health refund works" in s for s in g.logs), "checks that the health refund works")
     check(g.count("0x21568C7116B0B85B") >= 1, "turns on Focus boost during the buzz")
 
+    # Second cigarette, as in the second real log: irregular gaps (walking),
+    # natural regen ticks in the middle, Focus rise ~5 s after the last puff.
+    for _ in range(100):
+        step(g, ticks)
+    start_hp = g.health
+    t0 = g.timer
+    events = [(0, -3), (4400, -3), (5100, -3), (5750, -3), (8400, -3), (8900, -3), (9400, -3)]
+    events += [(9900 + 500 * k, +1) for k in range(7)]
+    events += [(14800, -3), (15300, -3), (22100, -3), (26800, "focus")]
+    for at, what in events:
+        while g.timer - t0 < at:
+            step(g, ticks)
+        if what == "focus":
+            g.focus += 5
+        else:
+            g.health += what
+    for _ in range(20):
+        step(g, ticks)
+    smokes = sum("cigarette (game)" in s for s in g.logs)
+    check(smokes == 2, f"detects a cigarette smoked while walking ({smokes} counted)")
+    lost = start_hp - g.health
+    check(lost <= 2, f"refunds that one too (net {lost} with +7 regen)")
+
     # Real damage is never refunded.
     hp = g.health
     g.health -= 40
@@ -167,10 +196,10 @@ def main():
         g.health -= 3
         for _ in range(8):
             step(g, ticks)
-    for _ in range(40):
+    for _ in range(110):
         step(g, ticks)
     check(g.health == hp - 9, f"takes back refunds when it was not a cigarette ({hp - g.health} lost)")
-    check(sum("cigarette (game)" in s for s in g.logs) == 1, "a short chain is not counted")
+    check(sum("cigarette (game)" in s for s in g.logs) == 2, "a short chain is not counted")
 
     # Focus drains 1 per tick while buzzing: the mod should slow it down.
     g.keys_pressed.add("HOME")
@@ -187,7 +216,7 @@ def main():
     # No double detection from the same smoke.
     for _ in range(50):
         step(g, ticks)
-    check(sum("cigarette (game)" in s for s in g.logs) == 1, "counts the game cigarette only once")
+    check(sum("cigarette (game)" in s for s in g.logs) == 2, "counts each game cigarette only once")
 
     # Build a habit with the test key: 15 cigarettes 8 minutes apart.
     for _ in range(15):
@@ -225,6 +254,12 @@ def main():
         g.focus += 0.5
         step(g, ticks)
     check(abs(g.focus - start) < 0.01, "Focus does not refill by itself in withdrawal")
+
+    # In withdrawal, Focus cuts out after a few seconds.
+    g.focus_active = True
+    for _ in range(100):
+        step(g, ticks)
+    check(not g.focus_active, "Focus cuts out early in withdrawal")
 
     # Smoking ends withdrawal.
     g.keys_pressed.add("HOME")
