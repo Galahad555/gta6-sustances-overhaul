@@ -36,7 +36,7 @@ local CONFIG = {
     -- "auto" follows the game's language. Or force one: "en", "es", "pt",
     -- "fr", "de", "it", "pl", "ru".
     language = "auto",
-    showHud = true,          -- small status label
+    showHud = false,         -- small "Nicotine: ..." status label on the right (off: the bar says it all)
     showDebugAtStart = false,
     messages = true,         -- character thoughts on screen
     messageStyle = "subtitle", -- "subtitle" (bottom centre) or "notice" (the game's side notices)
@@ -103,6 +103,8 @@ local CONFIG = {
     barWithdrawalColor = { 230, 70, 60 },
     withdrawalFlashSec = 2,            -- each flash of the empty bar
     withdrawalFlashEverySec = { 60, 20 }, -- start of withdrawal .. full withdrawal
+    cravingFlashSec = 1,               -- craving: one short, soft flash
+    cravingFlashEverySec = 90,
 
     autoTestStepSec = 10,
     saveEverySec = 15,
@@ -143,7 +145,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.6"
+local VERSION = "1.6.1"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -313,7 +315,8 @@ local G = {
     realMs = 0,             -- real time (the HUD runs on it, not on game time)
     realDt = 0,
     wheel = false,
-    warnUntil = -1e9,       -- withdrawal flash
+    warnUntil = -1e9,       -- craving / withdrawal flash
+    warnKind = nil,
     warnNextAt = 0,
     soundProbe = nil,       -- running sound probe
     subtitle = nil,
@@ -1361,12 +1364,22 @@ local function tick(dtHost)
     end
     local target, visible = 0, false
     local buzzFrac = G.barMax > 0 and left / G.barMax or 0
-    -- Withdrawal: the empty bar flashes red now and then (more often the worse it is).
-    if st.withdrawal > 0 and buzzFrac <= 0 then
+    -- Craving / withdrawal: the empty bar flashes red now and then. Craving: a
+    -- short soft flash every minute and a half. Withdrawal: longer and more
+    -- often the worse it is.
+    local warnKind = st.withdrawal > 0 and "withdrawal" or st.craving > 0 and "craving" or nil
+    if warnKind and buzzFrac <= 0 then
         if G.realMs >= G.warnNextAt then
-            G.warnUntil = G.realMs + CONFIG.withdrawalFlashSec * 1000
-            local every = CONFIG.withdrawalFlashEverySec[1]
-                + (CONFIG.withdrawalFlashEverySec[2] - CONFIG.withdrawalFlashEverySec[1]) * st.withdrawal
+            local every
+            if warnKind == "withdrawal" then
+                G.warnUntil = G.realMs + CONFIG.withdrawalFlashSec * 1000
+                every = CONFIG.withdrawalFlashEverySec[1]
+                    + (CONFIG.withdrawalFlashEverySec[2] - CONFIG.withdrawalFlashEverySec[1]) * st.withdrawal
+            else
+                G.warnUntil = G.realMs + CONFIG.cravingFlashSec * 1000
+                every = CONFIG.cravingFlashEverySec
+            end
+            G.warnKind = warnKind
             G.warnNextAt = G.realMs + every * 1000
         end
     else
@@ -1377,7 +1390,7 @@ local function tick(dtHost)
         G.barKind = st.stage == "overdose" and "overdose" or "buzz"
     elseif G.realMs < G.warnUntil then
         target, visible = 0, true
-        G.barKind = "withdrawal"
+        G.barKind = G.warnKind or "withdrawal"
     end
     local rdt = G.realDt
     local rows = hudRows()
@@ -1490,11 +1503,11 @@ local function drawNicotineBar(b, w, hgt)
     local o = math.max(1, CONFIG.barOutline * s)
     local c = CONFIG.barColor
     if b.kind == "overdose" then c = CONFIG.barOverdoseColor end
-    if b.kind == "withdrawal" then c = CONFIG.barWithdrawalColor end
+    if b.kind == "withdrawal" or b.kind == "craving" then c = CONFIG.barWithdrawalColor end
     local r, g, bl = c[1] / 255, c[2] / 255, c[3] / 255
     local a = b.alpha
     local fa = a
-    if b.kind ~= "withdrawal" and b.v < CONFIG.barBlinkBelow then
+    if b.kind ~= "withdrawal" and b.kind ~= "craving" and b.v < CONFIG.barBlinkBelow then
         fa = a * (0.65 + 0.35 * math.cos(b.t / 1000 * math.pi * 4))
     end
     if CONFIG.barIcon then
@@ -1514,6 +1527,10 @@ local function drawNicotineBar(b, w, hgt)
         local pulse = 0.5 + 0.5 * math.cos(b.t / 1000 * math.pi * 3)
         local k = 0.35 + 0.65 * pulse
         vise.ui.draw_rect(x + o, y + o, bw - 2 * o, bh - 2 * o, r * k, g * k, bl * k, a * 0.9)
+    elseif b.kind == "craving" then
+        -- one soft red beat
+        local k = 0.3 + 0.4 * math.sin(math.min(1, (b.t % 1000) / 1000) * math.pi)
+        vise.ui.draw_rect(x + o, y + o, bw - 2 * o, bh - 2 * o, r * k, g * k, bl * k, a * 0.8)
     else
         vise.ui.draw_rect(x + o, y + o, bw - 2 * o, bh - 2 * o, r * 0.5, g * 0.45, bl * 0.5, a * 0.85)
     end

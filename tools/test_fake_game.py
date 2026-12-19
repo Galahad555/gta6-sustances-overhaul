@@ -700,7 +700,33 @@ def main():
     check(not any("$" in str(t[2]) for t in texts), "nothing offered from inside a car")
     g6.logs += g7.logs + g8b.logs + g9.logs
 
-    errors = [s for s in g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
+
+    # Craving: a short soft red flash now and then, and no status label.
+    gc = Game()
+    Lc, ticksc, hudsc, _ = make_runtime(gc)
+    step(gc, ticksc)
+    press(gc, ticksc, "END")
+    press(gc, ticksc, "NUMPAD3")
+    press(gc, ticksc, "END")
+    frames, flashes, was = 0, 0, False
+    labels = []
+    Lc.globals().vise.ui.draw_text = lambda *a: labels.append(str(a[2]))
+    for i in range(2000):  # 200 s
+        step(gc, ticksc)
+        if i % 2 == 0:
+            gc.rects.clear()
+            for h in hudsc:
+                h()
+            red = any(r[4] > 0.2 and r[5] < r[4] * 0.5 and abs(r[2] - 164) < 1 for r in gc.rects)
+            if red:
+                frames += 1
+                if not was:
+                    flashes += 1
+            was = red
+    check(1 <= flashes <= 3 and frames <= flashes * 8, f"craving: short red flash about every 90 s ({flashes} flashes, {frames} frames)")
+    check(not any("Nicotin" in t for t in labels), "no 'Nicotine: ...' label on screen")
+
+    errors = [s for s in gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")
