@@ -25,6 +25,8 @@
 --     NUMPAD0      freeze/unfreeze the addiction clock
 --     DECIMAL      change the language of the messages (numpad "." key)
 --     MULTIPLY     sound probe: plays the game's pain sounds to find a cough (numpad "*")
+--     DIVIDE       guided test session (numpad "/"): then numpad "+" marks the
+--                  start/end of each step and numpad "-" redoes or skips it
 -- ============================================================================
 
 -- ---------------------------------------------------------------- CONFIG ----
@@ -32,6 +34,11 @@ local CONFIG = {
     debugKey = "END",
     testSmokeKey = "HOME",
     resetModifierKey = "DELETE",
+    -- Guided test session (see README): start it with the panel open, then
+    -- mark the start and end of each action. Lines go to vise.log as "TEST".
+    testModeKey = "DIVIDE",      -- numpad /
+    testMarkKey = "ADD",         -- numpad +
+    testRedoKey = "SUBTRACT",    -- numpad -
 
     -- "auto" follows the game's language. Or force one: "en", "es", "pt",
     -- "fr", "de", "it", "pl", "ru".
@@ -151,6 +158,7 @@ local CONFIG = {
 local Data = require("substances_data")
 local Core = require("substances_core")
 local Lang = require("substances_lang")
+local TestMode = require("substances_testmode")
 
 local TAG = "[SubstancesOverhaul] "
 local VERSION = "1.6.4"
@@ -1193,6 +1201,36 @@ local function updateCheckup(ped)
 end
 
 -- ------------------------------------------------------------ PAUSE / SLEEP ----
+-- --------------------------------------------------------- TEST MODE ----
+local Test = TestMode.new({
+    log = log,
+    spanish = function() return langCurrent == "es" end,
+    keys = { toggle = CONFIG.testModeKey, mark = CONFIG.testMarkKey, redo = CONFIG.testRedoKey },
+    labels = { toggle = "Num /", mark = "Num +", redo = "Num -" },
+})
+
+-- Raw readings for the test log, before the mod changes anything this tick.
+local function testSample(ped, busy)
+    local _, itemId, inter = usingItem(ped)
+    local focus = nil
+    if N("FOCUS_ENABLED", ped, FOCUS_SLOT) == true then focus = readFocus(ped) end
+    local st = Core.status(sim, "nicotine")
+    return {
+        health = N("GET_ENTITY_HEALTH", ped),
+        item = N("ITEM_HASH", ped),
+        itemId = itemId,
+        using = inter,
+        vehicle = N("IN_VEHICLE", ped, false),
+        busy = busy,
+        focus = focus,
+        stamina = N("STAMINA_GET", ped),
+        drunk = N("DRUNK_LEVEL", ped),
+        doses = sim.subs.nicotine.doses,
+        cigs = G.cigarettes,
+        stage = st.stage,
+    }
+end
+
 local function gameBusy()
     if not CONFIG.pauseInCutscenes then return false end
     return N("CUTSCENE") == true or N("FADED_OUT") == true or N("SWITCHING") == true
@@ -1279,6 +1317,12 @@ local function tick(dtHost)
     G.dead = false
 
     if not G.frozen then Core.update(sim, dt) end
+
+    -- Guided test session: runs even in cutscenes and phone calls, so the
+    -- log shows them inside the step.
+    local busyNow = not G.checkupRun and gameBusy()
+    Test:update(vise.input, G.debug, G.realMs, function() return testSample(ped, busyNow) end)
+    G.testHud = Test:hud(G.realMs)
 
     -- Cutscenes, black screens, character switches: the body keeps going,
     -- but the mod touches nothing and shows nothing.
@@ -1569,6 +1613,7 @@ local function panelLines(h)
     add("NUMPAD7 heavy smoker  8 wrecked lungs", "dim")
     add("NUMPAD9 autotest   0 freeze   HOME smoke   END close", "dim")
     add("NUMPAD * sound probe (find a cough sound)", "dim")
+    add("NUMPAD / guided test (then NUMPAD + start/end, - redo/skip)" .. (Test.active and "  [ON]" or ""), "dim")
     add(string.format("NUMPAD . language: %s%s   (game id %s)", langChoice,
         langChoice == "auto" and (" = " .. langCurrent) or "", tostring(gameLangId)), "dim")
     return L
@@ -1636,6 +1681,20 @@ local function drawSubtitle(sub, w, hgt)
     vise.ui.draw_text(x, y, sub.text, 1, 1, 1, a)
 end
 
+-- Guided test session: what to do now, top centre.
+local function drawTestBanner(t, w, hgt)
+    if not t then return end
+    local k = hgt / 1080
+    local bw, bh = 760 * k, 56 * k
+    local x, y = (w - bw) / 2, 18 * k
+    vise.ui.draw_rect(x, y, bw, bh, 0, 0, 0, 0.72, 5 * k)
+    if t.open then vise.ui.draw_rect(x, y + bh - 4 * k, bw, 4 * k, 0.4, 0.9, 0.4, 0.95) end
+    vise.ui.draw_text(x + 14 * k, y + 7 * k, t.title, 1, 0.85, 0.4, 1)
+    local r, g, b = 0.85, 0.85, 0.85
+    if t.open then r, g, b = 0.5, 1, 0.5 end
+    vise.ui.draw_text(x + 14 * k, y + 29 * k, t.hint, r, g, b, 1)
+end
+
 -- Our own check-up prompt (only when the game's prompt is not available).
 local function drawCheckupOffer(c, w, hgt)
     if not c then return end
@@ -1656,6 +1715,7 @@ if vise.ui and vise.ui.on_hud then
         if not w or w <= 0 then return end
         local fade = G.fade
         local h = G.hud
+        drawTestBanner(G.testHud, w, hgt)
         if not h then
             if fade > 0 then vise.ui.draw_rect(0, 0, w, hgt, 0, 0, 0, fade) end
             return
