@@ -738,6 +738,7 @@ def main():
     for _ in range(20):
         step(gd, ticksd)
     hp0 = gd.health
+    gd.in_vehicle = True
     gd.health -= 3
     for _ in range(30):
         step(gd, ticksd)
@@ -747,21 +748,27 @@ def main():
     gd.focus += 5
     for _ in range(200):
         step(gd, ticksd)
-    for _ in range(6):   # one small hit every 20 s
+    for _ in range(6):   # one small hit every 20 s while driving
         gd.health -= 3
         for _ in range(200):
             step(gd, ticksd)
+    gd.in_vehicle = False
+    for _ in range(3):   # on foot, a small hit every 3 minutes
+        gd.health -= 3
+        for _ in range(1800):
+            step(gd, ticksd)
     check(not any("cigarette finished" in s or "smoking confirmed" in s for s in gd.logs),
           "two bumps in the car and a Focus gain are not a cigarette")
-    check(gd.health == hp0 - 23, f"real damage is not given back ({hp0 - gd.health} lost)")
+    check(gd.health == hp0 - 32, f"real damage is not given back ({hp0 - gd.health} lost)")
     check(any("not a cigarette" in s for s in gd.logs), "logs the false alarm")
 
     # Once the game is seen reporting item use on every puff, drops without it are ignored.
     gi = Game()
-    gi.using_item = True
+    gi.using_item = False
     Li, ticksi, _, sti = make_runtime(gi)
-    for _ in range(20):
+    for _ in range(40):
         step(gi, ticksi)
+    gi.using_item = True
     for _ in range(9):
         gi.health -= 3
         for _ in range(8):
@@ -770,6 +777,15 @@ def main():
     for _ in range(5):
         step(gi, ticksi)
     check(sti.get("itemInteractionWorks") == "1", "learns that the game reports item use while smoking")
+    for _ in range(1300):
+        step(gi, ticksi)
+    puffs_before = sum(s.startswith("[SubstancesOverhaul] puff ") for s in gi.logs)
+    for _ in range(3):   # one puff, a minute's wait, another...
+        gi.health -= 3
+        for _ in range(600):
+            step(gi, ticksi)
+    check(sum(s.startswith("[SubstancesOverhaul] puff ") for s in gi.logs) - puffs_before == 3,
+          "then single puffs a minute apart count each, right away")
     gi.using_item = False
     n_before = sum("smoking confirmed" in s for s in gi.logs)
     for _ in range(9):
@@ -830,6 +846,25 @@ def main():
     check(any("joint finished (game)" in s for s in gj.logs), "the next joint is recognised by its item id")
     check(any("smoking confirmed" in s and ": joint" in s for s in gj.logs), "its puffs count as a joint from the start")
 
+    # With the game's item-use signal, a known joint counts from its first puff.
+    gj.using_item = False
+    for _ in range(600):
+        step(gj, ticksj)
+    n_joint = sum("joint finished" in s for s in gj.logs)
+    for _ in range(9):
+        gj.using_item = True
+        step(gj, ticksj)
+        gj.health -= 3
+        step(gj, ticksj)
+        gj.using_item = False
+        for _ in range(6):
+            step(gj, ticksj)
+    for _ in range(100):
+        step(gj, ticksj)
+    check(any(s.startswith("[SubstancesOverhaul] puff 1 ") and "): joint," in s for s in gj.logs),
+          "with the item-use signal, the first puff of a known joint counts as a joint")
+    check(sum("joint finished" in s for s in gj.logs) == n_joint + 1, "and the joint is finished as a joint")
+
     # A joint's high: Focus drains slower, health comes back faster.
     gj.focus = 18.0
     step(gj, ticksj)
@@ -875,7 +910,29 @@ def main():
     check(gp.drunk == 0 and not any(n == "CAMERA::SHAKE_GAMEPLAY_CAM" and a[0] == 0xEC6AA82D for n, a in gp.calls[-200:]),
           "THC withdrawal has no shaking hands")
 
-    errors = [s for s in gj.logs + gg.logs + gp.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
+    # With the game's item-use signal, the very first single puff counts at once.
+    gs = Game()
+    gs.using_item = False
+    Ls, tickss, _, _ = make_runtime(gs)
+    for _ in range(20):
+        step(gs, tickss)
+    gs.using_item = True
+    step(gs, tickss)
+    gs.health -= 3
+    step(gs, tickss)
+    gs.using_item = False
+    for _ in range(5):
+        step(gs, tickss)
+    check(any(s.startswith("[SubstancesOverhaul] puff 1 ") for s in gs.logs), "a single first puff counts right away with the item-use signal")
+    hp = gs.health
+    for _ in range(600):
+        step(gs, tickss)
+    gs.health -= 3
+    for _ in range(5):
+        step(gs, tickss)
+    check(any("not using an item" in s for s in gs.logs) and gs.health == hp - 3, "a drop without item use is ignored")
+
+    errors = [s for s in gs.logs + gj.logs + gg.logs + gp.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")
