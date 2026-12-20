@@ -152,6 +152,113 @@ M.texts = {
     },
 }
 
+-- Joint lines. Same keys as the cigarette ones with "joint_" in front, plus
+-- the ones only the joint has. Kept apart so each substance reads on its own.
+local jointTexts = {
+    en = {
+        buzz = { "Ohh yeah... that's the good stuff.", "Okay. Okay. Everything's chill now." },
+        buzzWeak = { "Barely feel this anymore...", "Need way more than this to get there now." },
+        overdose = { "Oh no... I'm greening out. Sit down, sit down.", "Way too much... everything's spinning." },
+        greenOver = { "Okay... I think I'm coming back.", "Phew. Never smoking that much again. Probably." },
+        relief = { "Ahh... that takes the edge off.", "Finally, I can relax." },
+        craving = { "Could really go for a joint right now...", "Man, I wanna smoke one." },
+        withdrawal = { "Everything's pissing me off. Need to roll one.", "Can't relax at all without a smoke." },
+        marked = "Got it: that was a joint.",
+        unmarked = "Got it: that was a cigarette.",
+        nothingToFix = "Nothing smoked recently to fix.",
+    },
+    es = {
+        buzz = { "Uhh... qué buen faso.", "Bueno. Bueno. Ahora está todo tranqui." },
+        buzzWeak = { "Ya casi ni me pega...", "Ahora necesito mucho más para volar." },
+        overdose = { "Uh no... me bajó la presión. Me pegó la pálida.", "Me re pasé... todo me da vueltas." },
+        greenOver = { "Bueno... creo que ya vuelvo.", "Uff. Nunca más fumo tanto. Bah, capaz." },
+        relief = { "Ahh... ahora sí, más tranqui.", "Por fin me relajo." },
+        craving = { "Me fumaría un porro ahora...", "Uh, qué ganas de un faso." },
+        withdrawal = { "Todo me pone de mal humor. Necesito armar uno.", "No me puedo relajar sin fumar." },
+        marked = "Listo: eso fue un porro.",
+        unmarked = "Listo: eso fue un pucho.",
+        nothingToFix = "No fumaste nada hace poco.",
+    },
+    pt = {
+        buzz = { "Ahh... que brisa boa.", "Beleza. Agora tá tudo de boa." },
+        buzzWeak = { "Quase não bate mais...", "Agora preciso de muito mais pra chapar." },
+        overdose = { "Ih... deu bad. Minha pressão caiu.", "Exagerei... tá tudo girando." },
+        greenOver = { "Beleza... acho que tô voltando.", "Ufa. Nunca mais fumo tanto. Talvez." },
+        relief = { "Ahh... agora sim, relaxei.", "Finalmente, de boa." },
+        craving = { "Bem que eu fumaria um baseado agora...", "Mano, que vontade de um beck." },
+        withdrawal = { "Tudo tá me irritando. Preciso bolar um.", "Não consigo relaxar sem fumar." },
+        marked = "Beleza: isso foi um baseado.",
+        unmarked = "Beleza: isso foi um cigarro.",
+        nothingToFix = "Você não fumou nada agora há pouco.",
+    },
+    fr = {
+        buzz = { "Ahh... elle est bonne celle-là.", "Bon. Bon. Tout est tranquille maintenant." },
+        buzzWeak = { "Je la sens presque plus...", "Il m'en faut beaucoup plus maintenant." },
+        overdose = { "Oh non... je fais un bad. Je vais m'asseoir.", "J'ai trop abusé... tout tourne." },
+        greenOver = { "Bon... je crois que ça revient.", "Pfiou. Plus jamais autant. Enfin, on verra." },
+        relief = { "Ahh... ça détend.", "Enfin, je me pose." },
+        craving = { "Je fumerais bien un joint là...", "J'ai trop envie d'un pét'." },
+        withdrawal = { "Tout m'énerve. Faut que j'en roule un.", "J'arrive pas à me détendre sans fumer." },
+        marked = "Compris : c'était un joint.",
+        unmarked = "Compris : c'était une clope.",
+        nothingToFix = "Rien fumé récemment.",
+    },
+    de = {
+        buzz = { "Ohh ja... das ist das gute Zeug.", "Okay. Okay. Alles entspannt jetzt." },
+        buzzWeak = { "Merk kaum noch was...", "Brauch jetzt viel mehr, um high zu werden." },
+        overdose = { "Oh nein... ich klapp gleich weg. Erstmal hinsetzen.", "Viel zu viel... alles dreht sich." },
+        greenOver = { "Okay... ich glaub, ich komm wieder klar.", "Puh. Nie wieder so viel. Wahrscheinlich." },
+        relief = { "Ahh... das nimmt die Spannung raus.", "Endlich kann ich chillen." },
+        craving = { "Jetzt 'nen Joint, das wär's...", "Mann, ich will einen durchziehen." },
+        withdrawal = { "Alles nervt. Ich muss einen bauen.", "Kann ohne Gras überhaupt nicht runterkommen." },
+        marked = "Alles klar: das war ein Joint.",
+        unmarked = "Alles klar: das war eine Kippe.",
+        nothingToFix = "Nichts geraucht in letzter Zeit.",
+    },
+    it = {
+        buzz = { "Ahh... questa è roba buona.", "Ok. Ok. Adesso è tutto tranquillo." },
+        buzzWeak = { "Quasi non la sento più...", "Adesso me ne serve molta di più." },
+        overdose = { "Oh no... mi sta salendo la scimmia. Mi siedo.", "Troppo... gira tutto." },
+        greenOver = { "Ok... credo che sto tornando.", "Uff. Mai più così tanto. Forse." },
+        relief = { "Ahh... così va meglio.", "Finalmente mi rilasso." },
+        craving = { "Mi farei proprio una canna adesso...", "Che voglia di uno spinello." },
+        withdrawal = { "Mi dà fastidio tutto. Devo rollarne una.", "Non riesco a rilassarmi senza fumare." },
+        marked = "Ok: quella era una canna.",
+        unmarked = "Ok: quella era una sigaretta.",
+        nothingToFix = "Non hai fumato niente di recente.",
+    },
+    pl = {
+        buzz = { "Ooo tak... dobre zioło.", "Dobra. Dobra. Teraz jest luzik." },
+        buzzWeak = { "Prawie już nie czuję...", "Teraz potrzebuję dużo więcej, żeby odlecieć." },
+        overdose = { "O nie... mam zjazd. Muszę usiąść.", "Za dużo... wszystko się kręci." },
+        greenOver = { "Dobra... chyba wracam.", "Uff. Nigdy więcej tyle. Chyba." },
+        relief = { "Ahh... od razu luźniej.", "Wreszcie mogę wyluzować." },
+        craving = { "Zapaliłbym teraz jointa...", "Ale bym zajarał." },
+        withdrawal = { "Wszystko mnie wkurza. Muszę skręcić jednego.", "Nie mogę wyluzować bez palenia." },
+        marked = "Jasne: to był joint.",
+        unmarked = "Jasne: to był fajek.",
+        nothingToFix = "Nic ostatnio nie paliłeś.",
+    },
+    ru = {
+        buzz = { "Ооо да... хорошая трава.", "Так. Так. Теперь всё спокойно." },
+        buzzWeak = { "Почти не вставляет уже...", "Теперь нужно куда больше, чтобы накрыло." },
+        overdose = { "Ой нет... меня кроет. Надо присесть.", "Перебор... всё плывёт." },
+        greenOver = { "Так... кажется, отпускает.", "Фух. Больше никогда столько. Наверное." },
+        relief = { "Ааа... вот так полегче.", "Наконец-то расслабился." },
+        craving = { "Щас бы косячок...", "Блин, как дунуть хочется." },
+        withdrawal = { "Всё бесит. Надо забить косяк.", "Не могу расслабиться без травы." },
+        marked = "Понял: это был косяк.",
+        unmarked = "Понял: это была сигарета.",
+        nothingToFix = "Ты ничего не курил недавно.",
+    },
+}
+for lang, t in pairs(jointTexts) do
+    local target = M.texts[lang]
+    if target then
+        for k, v in pairs(t) do target["joint_" .. k] = v end
+    end
+end
+
 -- In GTA VI, LOCALIZATION::GET_CURRENT_LANGUAGE returns a hash, not an index.
 -- Known hashes go here. The mod logs the hash it sees, so players of other
 -- languages can report theirs ("game language id <number>" in vise.log).

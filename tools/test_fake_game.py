@@ -28,6 +28,7 @@ class Game:
         self.calls = []
         self.model = None
         self.using_item = None
+        self.item_hash = None
         self.coords = (0.0, 0.0, 0.0)
         self.cutscene = False
         self.clock = [12, 0]
@@ -82,6 +83,8 @@ class Game:
             return self.drunk > 0
         if name == "LOCALIZATION::GET_CURRENT_LANGUAGE":
             return self.language
+        if name == "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY":
+            return self.item_hash
         if name == "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION":
             return self.using_item
         if name == "ENTITY::GET_ENTITY_MODEL":
@@ -776,7 +779,103 @@ def main():
     check(sum("smoking confirmed" in s for s in gi.logs) == n_before and any("not using an item" in s for s in gi.logs),
           "then ignores health drops without item use")
 
-    errors = [s for s in gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
+
+    # ---------------------------------------------------------------- joints
+    def smoke(game, ticks_, puffs=9):
+        for _ in range(puffs):
+            game.health -= 3
+            for _ in range(8):
+                step(game, ticks_)
+        game.focus = min(game.focus_max(), game.focus + 5)
+        for _ in range(5):
+            step(game, ticks_)
+
+    gj = Game()
+    gj.item_hash = 0x1234ABCD
+    Lj, ticksj, hudsj, stj = make_runtime(gj)
+    for _ in range(20):
+        step(gj, ticksj)
+    smoke(gj, ticksj)
+    check(any("cigarette finished (game)" in s and "1234ABCD" in s for s in gj.logs),
+          "an unknown item still counts as a cigarette, and its id is logged")
+    hp_before = gj.health
+    press(gj, ticksj, "END")
+    press(gj, ticksj, "SUBTRACT")
+    check(any("relabel: last smoke" in s and "is now a joint" in s and "1234ABCD learned" in s for s in gj.logs),
+          "numpad - relabels the last smoke as a joint and learns its item id")
+    jl = stj.get("jointItems")
+    check(jl is not None and "1234ABCD" in list(jl.values()), "the learned joint id is saved")
+    state = stj.get("state_player")
+    nic = state.subs.nicotine
+    thc = state.subs.thc
+    check(nic.doses < 0.01 and thc.doses > 0.99, f"after relabelling: 0 cigarettes, 1 joint ({nic.doses:.2f} / {thc.doses:.2f})")
+    check(nic.level < 1 and thc.level > 30, f"nicotine taken out, THC put in ({nic.level:.1f} / {thc.level:.1f})")
+    check(gj.health == hp_before, "relabelling does not touch health")
+    press(gj, ticksj, "END")
+
+    def green_width(game, huds_):
+        game.rects.clear()
+        for h in huds_:
+            h()
+        green = [r for r in game.rects if abs(r[4] - 150 / 255) < 0.01 and abs(r[5] - 206 / 255) < 0.01 and r[7] > 0.3]
+        return max((r[2] for r in green), default=0)
+
+    for _ in range(10):
+        step(gj, ticksj)
+    check(green_width(gj, hudsj) > 150, "a green bar shows the joint high")
+    # second joint: recognised by the learned id
+    for _ in range(60):
+        step(gj, ticksj, 1000)
+    smoke(gj, ticksj)
+    check(any("joint finished (game)" in s for s in gj.logs), "the next joint is recognised by its item id")
+    check(any("smoking confirmed" in s and ": joint" in s for s in gj.logs), "its puffs count as a joint from the start")
+
+    # A joint's high: Focus drains slower, health comes back faster.
+    gj.focus = 18.0
+    step(gj, ticksj)
+    gj.calls.clear()
+    used = use_focus(gj, ticksj, 0.2, 20)
+    check(used < 4.0 * 0.85, f"Focus drains slower while high ({used:.2f} of 4.00)")
+
+    # Greening out: three in a row with no tolerance.
+    gg = Game()
+    Lg, ticksg, hudsg, stg = make_runtime(gg)
+    for _ in range(20):
+        step(gg, ticksg)
+    for _ in range(3):
+        press(gg, ticksg, "PAGEUP")
+        for _ in range(30):
+            step(gg, ticksg)
+    check(any("THC stage: buzz -> overdose" in s or "THC stage: normal -> overdose" in s for s in gg.logs),
+          "three joints in a row: greening out")
+    check(gg.drunk > 0.3, f"greening out makes you walk wobbly (drunk {gg.drunk:.2f})")
+    hp_mult = [a[1] for n, a in gg.calls if n == "0x57C5EAAF21E4E6F8"]
+    check(hp_mult and max(hp_mult) > 1.3, f"while high, health comes back faster (x{max(hp_mult) if hp_mult else 0:.2f})")
+    for _ in range(40):
+        step(gg, ticksg, 1000)
+
+    # Joint presets and low dependence.
+    gp = Game()
+    Lp, ticksp, hudsp, stp = make_runtime(gp)
+    for _ in range(20):
+        step(gp, ticksp)
+    press(gp, ticksp, "END")
+    for _ in range(4):
+        press(gp, ticksp, "DIVIDE")
+        for _ in range(30):
+            step(gp, ticksp)
+    check(any("DEBUG preset / Joint: withdrawal" in s for s in gp.logs), "numpad / cycles the joint stages")
+    texts = []
+    Lp.globals().vise.ui.draw_text = lambda *a: texts.append(str(a[2]))
+    for h in hudsp:
+        h()
+    check(any(t.startswith("THC: Withdrawal") for t in texts) and any("Joint item ids" in t for t in texts),
+          "the debug panel shows the THC numbers and the learned joint ids")
+    check(any("THC stage:" in s and "-> withdrawal" in s for s in gp.logs), "THC withdrawal stage is reached for a heavy user")
+    check(gp.drunk == 0 and not any(n == "CAMERA::SHAKE_GAMEPLAY_CAM" and a[0] == 0xEC6AA82D for n, a in gp.calls[-200:]),
+          "THC withdrawal has no shaking hands")
+
+    errors = [s for s in gj.logs + gg.logs + gp.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")

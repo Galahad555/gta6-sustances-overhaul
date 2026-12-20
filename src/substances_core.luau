@@ -251,6 +251,7 @@ function Core.modifiers(self)
         healthRechargeMult = 1,
         coughPerMin = 0,
         staminaDepletionMult = 1,
+        sway = 0,                 -- light camera sway (a strong high), 0..1
     }
 
     for id in pairs(self.subs) do
@@ -270,7 +271,12 @@ function Core.modifiers(self)
             elseif fx.focusDrainMult then
                 m.focusDrainMult = m.focusDrainMult * blend(fx.focusDrainMult, t)
             end
-            if fx.staminaRechargeMult then m.staminaRechargeMult = m.staminaRechargeMult * blend(fx.staminaRechargeMult, t) end
+            local tm = clamp(t, 0, 1)
+            if fx.staminaRechargeMult then m.staminaRechargeMult = m.staminaRechargeMult * blend(fx.staminaRechargeMult, tm) end
+            if fx.staminaDepletionMult then m.staminaDepletionMult = m.staminaDepletionMult * blend(fx.staminaDepletionMult, tm) end
+            if fx.healthRechargeMult then m.healthRechargeMult = m.healthRechargeMult * blend(fx.healthRechargeMult, tm) end
+            -- Sway only once the high is strong (above half strength).
+            if fx.sway then m.sway = m.sway + fx.sway * clamp((t - 0.5) / 0.75, 0, 1) end
             if fx.focusRegen == false and t >= 0.25 then m.focusRegen = false end
             if fx.aimTremor then m.aimTremor = m.aimTremor + fx.aimTremor * t end
             if fx.dizziness then m.dizziness = m.dizziness + fx.dizziness * t end
@@ -288,15 +294,17 @@ function Core.modifiers(self)
         local t = (self.lungs - L.coughFrom) / (100 - L.coughFrom)
         m.coughPerMin = L.coughPerMinAtMax * t
         m.staminaRechargeMult = m.staminaRechargeMult * blend(L.staminaRechargeAtMax, t)
-        m.staminaDepletionMult = blend(L.staminaDepletionAtMax, t)
+        m.staminaDepletionMult = m.staminaDepletionMult * blend(L.staminaDepletionAtMax, t)
     end
     if self.lungs > L.healthFrom then
         local t = (self.lungs - L.healthFrom) / (100 - L.healthFrom)
-        m.healthRechargeMult = blend(L.healthRechargeAtMax, t)
+        m.healthRechargeMult = m.healthRechargeMult * blend(L.healthRechargeAtMax, t)
     end
 
     m.aimTremor = clamp(m.aimTremor, 0, 1)
     m.dizziness = clamp(m.dizziness, 0, 1)
+    m.sway = clamp(m.sway, 0, 1)
+    m.staminaDepletionMult = clamp(m.staminaDepletionMult, 0.5, 4)
     m.focusDrainMult = clamp(m.focusDrainMult, 0.2, 4)
     m.staminaRechargeMult = clamp(m.staminaRechargeMult, 0.5, 2)
     m.healthRechargeMult = clamp(m.healthRechargeMult, 0.2, 2)

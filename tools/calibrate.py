@@ -102,3 +102,65 @@ for period in (10, 20, 40):
     print(" cigs | tol | dep | buzz min (next one) | craving after | withdrawal after")
     for n, tol, dep, dur, crave, wd in habit(period, 30):
         print(f"  {n:3d} | {tol:3.0f} | {dep:3.0f} |       {dur:4.1f}          |   {fmt(crave)}     |    {fmt(wd)}")
+
+
+# ------------------------------------------------------------------ joints
+# Targets: the high lasts ~8-10 min the first times and ~3 min with high
+# tolerance; 2 in a row are fine, 3 in a row green you out; dependence is
+# low: no craving before ~20 joints smoked close together.
+def thc_fresh(tolerance=0, dependence=0):
+    st = CORE.new(DATA)
+    CORE.debugSet(st, "thc", L.table_from({"level": 0, "tolerance": tolerance, "dependence": dependence}))
+    return st
+
+
+def joint_run(st, joints=1, gap_sec=120):
+    t, high_t, peak, worst = 0, 0, 0, "normal"
+    order = ["normal", "buzz", "craving", "withdrawal", "overdose"]
+    smoked = 0
+    while t < 60 * 60:
+        if smoked < joints and t >= smoked * gap_sec:
+            CORE.use(st, "joint")
+            smoked += 1
+        s = CORE.status(st, "thc")
+        if s.buzz > 0.05:
+            high_t += STEP
+        peak = max(peak, s.buzz)
+        if order.index(s.stage) > order.index(worst):
+            worst = s.stage
+        CORE.update(st, STEP)
+        t += STEP
+    return high_t / 60, peak, worst
+
+
+print("\n\nJOINT HIGH (one joint)")
+print(" tolerance | minutes | peak")
+for tol in (0, 25, 50, 75, 100):
+    d, p, _ = joint_run(thc_fresh(tol), 1)
+    print(f"   {tol:3d}     |  {d:4.1f}   | {p:4.2f}")
+
+print("\nJOINTS IN A ROW (2 min apart)")
+for tol in (0, 50):
+    for n in (2, 3, 4):
+        d, p, w = joint_run(thc_fresh(tol), n)
+        print(f"  tolerance {tol:3d}, {n} joints: high {d:4.1f} min, worst stage {w}")
+
+for period in (20, 45, 90):
+    print(f"\nJOINT HABIT: one every {period} min")
+    print(" joints | tol | dep | craving after stopping")
+    st = thc_fresh()
+    for n in range(1, 41):
+        CORE.use(st, "joint")
+        if n in (5, 10, 20, 30, 40):
+            s = CORE.status(st, "thc")
+            probe = CORE.new(DATA)
+            CORE.load(probe, CORE.serialize(st))
+            crave = None
+            for sec in range(0, 240 * 60, 10):
+                if CORE.status(probe, "thc").stage in ("craving", "withdrawal"):
+                    crave = sec / 60
+                    break
+                CORE.update(probe, 10)
+            print(f"   {n:3d}  | {s.tolerance:3.0f} | {s.dependence:4.1f} | {fmt(crave)} min")
+        for _ in range(int(period * 60 / 10)):
+            CORE.update(st, 10)

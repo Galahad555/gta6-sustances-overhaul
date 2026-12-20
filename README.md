@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 1.6.2 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 1.7 covers **cigarettes** and **joints**. Alcohol, cocaine and the rest come next, on the same engine.
 
 ## Why
 
@@ -28,12 +28,26 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 
 You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 health in the base game; the mod counts every puff as 1/9 of a cigarette (nicotine, kick, tolerance, dependence, lungs) and gives most of its health back right away. To avoid false alarms (a bump in the car, a fall), small health drops only count once three of them come in a row like puffs; until then nothing is applied or given back. Once the mod sees that the game reports "using an item" during every puff of a cigarette, it ignores any drop without it. The cigarette counts as finished when the game raises your Focus at the end. Other damage is not refunded (a hit of exactly 2–4 health can be taken for a puff). The health cost shown in the inventory is still the game's own number.
 
+## Joints
+
+In the base game a joint takes a little health and overcharges Focus, like a stronger cigarette. With the mod it has its own body chemistry (THC), separate from nicotine:
+
+- **High (about 9 min the first times, 3 min once you are used to it):** Focus drains at 0.75 speed (0.6 with two joints stacked), health comes back 1.5x faster (you are relaxed) and stamina runs out 1.25x faster (you are a bit lazy). When the high is strong the camera sways very slightly. The game's own Focus gain is left as it is.
+- **Greening out:** three joints in a row when you are not used to it (four with some tolerance): wobbly walk, slower stamina, Focus stops refilling, until it wears off.
+- **Low addiction:** each joint adds 1.5 dependence (a cigarette adds 2) and cravings only start from 30 (about 20 joints without a long break; cigarettes start at 15). After 2 hours without smoking, dependence fades 1 point per hour.
+- **Mild withdrawal:** no shaking hands. You are irritable: Focus drains 1.2x faster and health and stamina come back a little slower.
+- **Tolerance** builds fast (+6 per joint) and fades slowly (3 points per hour).
+- **Lungs:** a joint does 0.8 of a cigarette's damage. If you are not used to weed, a puff can make you cough.
+- **Green bar:** the joint high has its own bar, under the nicotine one, with the same behaviour (fills while you smoke, drains during the high, flashes red when you crave).
+
+**How the mod tells a joint from a cigarette.** Both are smoked the same way (puffs that cost 3 health), so the mod looks at the id of the item you are using, which `vise.log` shows on every puff (`item ... (1234ABCD)`). The first time you smoke a joint it counts as a cigarette: open the debug panel (`END`) and press numpad `-`. The mod takes that smoke back, counts it as a joint, and remembers the item id (saved), so from then on joints are recognised on their own. Press numpad `-` again if it was a cigarette after all. Ids can also be listed in `jointItems` in `CONFIG`.
+
 ## Install
 
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.6.2 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.7.0 loaded`.
 
 ## Keys
 
@@ -41,6 +55,7 @@ You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 h
 |---|---|
 | `END` | Open or close the debug panel |
 | `HOME` | "Test" smoke without a cigarette |
+| `PAGEUP` | "Test" joint |
 | `DELETE` + `HOME` | Reset the current character (back to where they start) |
 
 With the debug panel open:
@@ -58,6 +73,8 @@ With the debug panel open:
 | `NUMPAD9` | Automatic test of every stage (see below) |
 | `NUMPAD0` | Freeze or unfreeze the addiction clock |
 | `DECIMAL` (numpad `.`) | Change the language of the messages (saved) |
+| `SUBTRACT` (numpad `-`) | The last smoke was a joint (press again: it was a cigarette). Learns the item id |
+| `DIVIDE` (numpad `/`) | Joint stages, one per press: high, greening out, craving, withdrawal, clean |
 | `MULTIPLY` (numpad `*`) | Sound probe: plays the game's pain sounds 0–40 to find a cough; put the numbers in `coughSounds` (default 3 and 6) |
 
 Presets change your real progress. `NUMPAD1` or `DELETE` + `HOME` brings you back to zero.
@@ -80,7 +97,7 @@ While playing, the mod also logs every stage change and a status line every 10 s
 
 ## Save data
 
-Progress (nicotine, tolerance, dependence, lungs) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
+Progress (nicotine, THC, tolerance, dependence, lungs) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
 
 ## Development
 
@@ -88,7 +105,7 @@ Progress (nicotine, tolerance, dependence, lungs) is saved per character in `scr
 - `python tools/simulate.py` shows how the numbers evolve for different play styles; `python tools/calibrate.py` checks them against the design targets.
 - `python tools/test_fake_game.py` runs the mod against a fake game (cigarette detection, Focus control, stages, debug presets, autotest).
 - Both tools need `pip install lupa`.
-- To add a new substance: add a substance and at least one product in `src/substances_data.luau`.
+- To add a new substance: add a substance and at least one product in `src/substances_data.luau`, its lines in `src/substances_lang.luau`, and an entry in `BAR_SPECS` in `src/main.luau` if it should have a bar.
 
 ### How it works
 
@@ -119,6 +136,26 @@ What that means in play (`python tools/calibrate.py` prints this):
 | 20 cigarettes | A smoker: craving ~15–25 min after, withdrawal 10 min later |
 
 All times are minutes of game time while playing (the clock stops when the game is paused).
+
+Joints (THC) use the same model with their own numbers:
+
+| Variable | Goes up with | Goes down with |
+|---|---|---|
+| Kick (the high) | +40 per joint | Halves every 4.5 min |
+| Level | +40 per joint | Halves every 25 min |
+| Tolerance | +6 per joint | 3 points per hour |
+| Dependence | +1.5 per joint | 1 point per hour, after 2 h without smoking |
+
+- **Greening out:** the level goes above `90 + tolerance × 0.6`.
+- **Craving:** the level drops below `dependence × 0.3`, only from dependence 30.
+
+| | Result |
+|---|---|
+| First joints | High ~8.5 min |
+| Tolerance 50 | High ~5 min |
+| Two in a row | High ~13.5 min, no greening out |
+| Three in a row | Greening out (four with tolerance 50) |
+| 20 joints, one every 20–45 min | First cravings ~1 h after the last one |
 
 ## License
 
