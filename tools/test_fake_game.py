@@ -735,6 +735,7 @@ def main():
     for _ in range(20):
         step(gd, ticksd)
     hp0 = gd.health
+    gd.in_vehicle = True
     gd.health -= 3
     for _ in range(30):
         step(gd, ticksd)
@@ -744,21 +745,27 @@ def main():
     gd.focus += 5
     for _ in range(200):
         step(gd, ticksd)
-    for _ in range(6):   # one small hit every 20 s
+    for _ in range(6):   # one small hit every 20 s while driving
         gd.health -= 3
         for _ in range(200):
             step(gd, ticksd)
+    gd.in_vehicle = False
+    for _ in range(3):   # on foot, a small hit every 3 minutes
+        gd.health -= 3
+        for _ in range(1800):
+            step(gd, ticksd)
     check(not any("cigarette finished" in s or "smoking confirmed" in s for s in gd.logs),
           "two bumps in the car and a Focus gain are not a cigarette")
-    check(gd.health == hp0 - 23, f"real damage is not given back ({hp0 - gd.health} lost)")
+    check(gd.health == hp0 - 32, f"real damage is not given back ({hp0 - gd.health} lost)")
     check(any("not a cigarette" in s for s in gd.logs), "logs the false alarm")
 
     # Once the game is seen reporting item use on every puff, drops without it are ignored.
     gi = Game()
-    gi.using_item = True
+    gi.using_item = False
     Li, ticksi, _, sti = make_runtime(gi)
-    for _ in range(20):
+    for _ in range(40):
         step(gi, ticksi)
+    gi.using_item = True
     for _ in range(9):
         gi.health -= 3
         for _ in range(8):
@@ -767,6 +774,15 @@ def main():
     for _ in range(5):
         step(gi, ticksi)
     check(sti.get("itemInteractionWorks") == "1", "learns that the game reports item use while smoking")
+    for _ in range(1300):
+        step(gi, ticksi)
+    puffs_before = sum(s.startswith("[SubstancesOverhaul] puff ") for s in gi.logs)
+    for _ in range(3):   # one puff, a minute's wait, another...
+        gi.health -= 3
+        for _ in range(600):
+            step(gi, ticksi)
+    check(sum(s.startswith("[SubstancesOverhaul] puff ") for s in gi.logs) - puffs_before == 3,
+          "then single puffs a minute apart count each, right away")
     gi.using_item = False
     n_before = sum("smoking confirmed" in s for s in gi.logs)
     for _ in range(9):

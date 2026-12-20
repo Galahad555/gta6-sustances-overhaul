@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 1.6.2 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 1.6.3 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
 
 ## Why
 
@@ -26,14 +26,14 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 - **Nicotine bar:** a thin amber bar shows how much buzz you have left. It fills while you smoke, drains during the buzz and disappears at zero. It always sits under the game's health, Focus and stamina bars that are on screen, following the dynamic HUD (bars that just changed, Focus while aiming, all of them for 13 s when you press down or while the item wheel is open). When you crave a smoke the empty bar gives one short, soft red flash every 90 s; in withdrawal it flashes longer, every 20–60 s (more often the worse it is). There is no status text on screen. Set `hudMode` in `CONFIG` to match your HUD setting (`dynamic`, `always`, `never`); position, size and colour are there too.
 - The game's immediate health loss is cut to 15%. The real cost is the long-term damage.
 
-You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 health in the base game; the mod counts every puff as 1/9 of a cigarette (nicotine, kick, tolerance, dependence, lungs) and gives most of its health back right away. To avoid false alarms (a bump in the car, a fall), small health drops only count once three of them come in a row like puffs; until then nothing is applied or given back. Once the mod sees that the game reports "using an item" during every puff of a cigarette, it ignores any drop without it. The cigarette counts as finished when the game raises your Focus at the end. Other damage is not refunded (a hit of exactly 2–4 health can be taken for a puff). The health cost shown in the inventory is still the game's own number.
+You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 health in the base game; the mod counts every puff as 1/9 of a cigarette (nicotine, kick, tolerance, dependence, lungs) and gives most of its health back right away. To avoid false alarms (a bump in the car, a fall), the mod checks on your first whole cigarette whether the game reports "using an item" while you smoke. If it does, from then on every single puff counts right away, however far apart, and any other health drop is ignored. Until then, small health drops only count once three of them come within 2 minutes on foot; nothing is applied or given back before that. The cigarette counts as finished when the game raises your Focus at the end. Other damage is not refunded (a hit of exactly 2–4 health can be taken for a puff). The health cost shown in the inventory is still the game's own number.
 
 ## Install
 
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.6.2 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.6.3 loaded`.
 
 ## Keys
 

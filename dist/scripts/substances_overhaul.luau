@@ -61,11 +61,14 @@ local CONFIG = {
     puffDropMax = 4,
     detectFocusRise = 0.5,   -- the game raises Focus when you finish the cigarette
     cigaretteIdleMs = 120000, -- no puff for 2 min = you put it out
-    -- Against false alarms (a bump in the car, a fall): health drops only
-    -- count once 3 of them come in a row like puffs do. Until then nothing
-    -- is applied and no health is given back.
+    -- Against false alarms (a bump in the car, a fall). Best case: the game
+    -- tells us when you are using an item, and then every single puff counts
+    -- right away, however far apart. Until the mod has checked that (it does
+    -- on your first whole cigarette), small health drops wait: they count
+    -- once 3 of them come within 2 minutes on foot. Nothing is applied and
+    -- no health is given back before that.
     puffsToConfirm = 3,
-    puffConfirmGapMs = 15000, -- longest gap between puffs before they are confirmed
+    puffConfirmGapMs = 120000, -- longest gap between puffs before they are confirmed
     puffMinGapMs = 400,       -- puffs are never closer than this
     -- Item ids (from "item" in the puff lines of vise.log) that are NOT
     -- cigarettes, e.g. joints. Their puffs are ignored.
@@ -805,7 +808,7 @@ return M
 end)()
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.6.2"
+local VERSION = "1.6.3"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -982,6 +985,8 @@ local G = {
     subtitle = nil,
     dead = false,
     interWorks = vise.storage.get("itemInteractionWorks") == "1",
+    interFalseSeen = vise.storage.get("itemInteractionFalse") == "1",
+    interPollAt = 0,
     char = nil,             -- "jason" | "lucia" | "player" (whose body sim is)
     paused = false,         -- cutscene / black screen / switch
     lastClock = nil,        -- game clock in minutes of the day
@@ -1213,10 +1218,16 @@ local function onPuff(ped, drop)
             return
         end
     end
-    -- Once we have seen that the game reports "using an item" during every
-    -- puff of a real cigarette, a drop without it is not a puff.
-    if G.interWorks and inter ~= true then
+    -- Once we know the game reports "using an item" during puffs (and not
+    -- the rest of the time), it decides: with it the puff counts at once,
+    -- without it it is not a puff.
+    local reliable = G.interWorks and G.interFalseSeen
+    if reliable and inter ~= true then
         log(string.format("health -%d ignored: not using an item", drop))
+        return
+    end
+    if not reliable and N("IN_VEHICLE", ped, false) == true then
+        log(string.format("health -%d ignored: in a vehicle", drop))
         return
     end
     local before = Core.status(sim, "nicotine")
@@ -1227,7 +1238,7 @@ local function onPuff(ped, drop)
     end
     if not S then
         S = { start = G.nowMs, puffs = 0, lastPuff = G.nowMs, startStage = before.stage,
-            effectiveness = before.effectiveness, confirmed = false, pendingDrops = 0,
+            effectiveness = before.effectiveness, confirmed = reliable == true, pendingDrops = 0,
             allInter = true }
         G.session = S
     end
@@ -1257,7 +1268,7 @@ local function finishCigarette(S, how)
     if S.allInter and not G.interWorks then
         G.interWorks = true
         vise.storage.set("itemInteractionWorks", "1")
-        log("the game reports item use during puffs: other health drops will be ignored from now on")
+        log("the game reports item use during puffs: from now on single puffs count at once and other health drops are ignored")
     end
     G.cigarettes = G.cigarettes + 1
     log(string.format("cigarette finished (%s): %d puffs", how, S.puffs))
@@ -1267,6 +1278,14 @@ end
 
 -- Called every tick with the current health.
 local function trackPuffs(ped, health)
+    -- Does "using an item" go false when you are not smoking? (checked now and then)
+    if not G.interFalseSeen and not G.session and G.realMs >= G.interPollAt then
+        G.interPollAt = G.realMs + 2000
+        if N("IN_ITEM_INTERACTION", ped) == false then
+            G.interFalseSeen = true
+            vise.storage.set("itemInteractionFalse", "1")
+        end
+    end
     if not health or not G.lastHealth then return end
     local drop = G.lastHealth - health
     if drop >= CONFIG.puffDropMin and drop <= CONFIG.puffDropMax then
