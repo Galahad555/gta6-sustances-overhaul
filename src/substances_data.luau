@@ -146,6 +146,11 @@ M.substances = {
         overdoseAt = 95,
         overdoseTolBonus = 0.4,
         overdoseRange = 45,
+        -- A damaged heart (see M.heart) lowers that limit: at heart 100 it is
+        -- 30 lower, so two bags close together can already be too much.
+        heartOverdoseDrop = 30,
+        -- An overdose strains the heart: +10 per minute at full strength.
+        heartOverdosePerMin = 10,
 
         effects = {
             buzz = {
@@ -303,6 +308,28 @@ M.products.cocaine_bag = {
     dependenceMult = 1.0,
     toleranceMult = 1.0,
     lungDamage = 0.0,
+    heartDamage = 1.5,     -- 20 bags = heart 30, where chest pains start
+}
+
+-- Long-term heart damage (0..100), from cocaine. Like the lungs for smoking:
+-- it builds up bag after bag (and much faster in an overdose) and heals very
+-- slowly once you stay clean.
+M.heart = {
+    -- Heals only after this many minutes without a bag: 1.5 points per hour.
+    recoveryDelayMin = 120,
+    recoveryPerMin = 1 / 40,
+    -- Above this, chest pains start: a few health points and a jolt.
+    painFrom = 30,
+    -- Episodes per minute at 100 damage, clean (scales linearly from painFrom).
+    painPerMinAtMax = 0.1,
+    -- While high they come this many times more often (x3 at a full high,
+    -- x5 in an overdose).
+    painStimMult = 2,
+    -- Health lost in one episode (never below cocaineOverdoseMinHealth).
+    painHealth = 6,
+    -- Health regen multiplier at 100 damage (scales from healthFrom).
+    healthFrom = 50,
+    healthRechargeAtMax = 0.6,
 }
 
 -- Long-term lung damage (0..100), shared by every smoked product.

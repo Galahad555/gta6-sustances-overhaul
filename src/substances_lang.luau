@@ -352,6 +352,119 @@ for lang, t in pairs(jointTexts) do
     end
 end
 
+-- v1.9: the heart (cocaine), the medical check-up with detox, and the
+-- first-run line. Merged into the tables above; lines avoid gendered words.
+local CARE = {
+    en = {
+        intro = "Substances Overhaul is on. Cigarettes, joints and coke now hit, hook you and cost you. A hospital can patch you up.",
+        heart_pain = { "Ugh... my chest. That ain't right.", "Heart's skipping... gotta slow down." },
+        checkup_prompt = "Medical check-up  $%d",
+        checkup_prompt_detox = "Medical check-up + detox  $%d",
+        doctor_heart_light = { "Doc says my heart's working too hard. \"Lay off the powder,\" he says." },
+        doctor_heart_heavy = { "Doc says my heart's been through hell. One more binge like that and it could quit on me.", "\"Your heart is not a toy,\" the doc says. Not even a smile." },
+        doctor_detox = { "A few rough hours, but I'm clean. Just one slip and I'm back where I started.", "Detox done. Body's clean, head's not so sure. Better go easy: the old dose would hit way harder now." },
+    },
+    es = {
+        intro = "Substances Overhaul activado. Puchos, porros y merca ahora pegan, enganchan y pasan factura. En el hospital te pueden arreglar.",
+        heart_pain = { "Uf... el pecho. Esto no está bien.", "El corazón me hace cosas raras... tengo que parar." },
+        checkup_prompt = "Chequeo médico  $%d",
+        checkup_prompt_detox = "Chequeo médico + desintoxicación  $%d",
+        doctor_heart_light = { "El doctor dice que el corazón me está laburando de más. \"Largá el polvo\", me dice." },
+        doctor_heart_heavy = { "Dice el doctor que tengo el corazón destrozado. Un atracón más así y se me puede parar.", "\"El corazón no es un juguete\", me dijo el doctor. Ni una sonrisa." },
+        doctor_detox = { "Unas horas jodidas, pero estoy limpio. Una sola recaída y vuelvo a estar como antes.", "Desintoxicación lista. El cuerpo limpio, la cabeza no tanto. Ojo: la dosis de antes ahora me pegaría mucho más." },
+    },
+    pt = {
+        intro = "Substances Overhaul ligado. Cigarro, baseado e pó agora batem, viciam e cobram o preço. O hospital pode te consertar.",
+        heart_pain = { "Ai... o peito. Isso não tá certo.", "O coração tá falhando... preciso maneirar." },
+        checkup_prompt = "Check-up médico  $%d",
+        checkup_prompt_detox = "Check-up médico + desintoxicação  $%d",
+        checkup_hold = "Segure %s",
+        checkup_noMoney = "Não tenho grana pro check-up.",
+        doctor_light = { "O médico disse que meus pulmões tão meio sujos. Nada que uns dias sem fumar não resolvam." },
+        doctor_medium = { "O médico me mostrou o raio-X. Não gostei nada do que vi." },
+        doctor_heavy = { "O médico disse que meus pulmões parecem de alguém com 80 anos. Parte disso não volta mais." },
+        doctor_heart_light = { "O médico disse que meu coração tá trabalhando demais. \"Larga o pó\", ele disse." },
+        doctor_heart_heavy = { "O médico disse que meu coração tá em frangalhos. Mais uma noitada dessas e ele pode parar." },
+        doctor_detox = { "Umas horas pesadas, mas tô limpo. Uma recaída só e volto pro começo.", "Desintoxicação feita. Cuidado: a dose de antes agora bateria bem mais forte." },
+    },
+    fr = {
+        intro = "Substances Overhaul est actif. Clopes, joints et coke font effet, rendent accro et se paient. L'hôpital peut te remettre d'aplomb.",
+        heart_pain = { "Aïe... la poitrine. C'est pas normal.", "Mon cœur s'emballe... faut que je ralentisse." },
+        checkup_prompt = "Bilan médical  $%d",
+        checkup_prompt_detox = "Bilan médical + désintox  $%d",
+        checkup_hold = "Maintenir %s",
+        checkup_noMoney = "Pas assez de fric pour le bilan.",
+        doctor_light = { "Le doc dit que mes poumons sont un peu encrassés. Rien que quelques jours sans clope ne règlent pas." },
+        doctor_medium = { "Le doc m'a montré la radio. J'ai pas aimé ce que j'ai vu." },
+        doctor_heavy = { "Le doc dit que j'ai des poumons de vieillard. Une partie ne reviendra pas." },
+        doctor_heart_light = { "Le doc dit que mon cœur force trop. « Lâche la poudre », qu'il dit." },
+        doctor_heart_heavy = { "Le doc dit que mon cœur est en miettes. Encore une nuit comme ça et il peut lâcher." },
+        doctor_detox = { "Quelques heures pénibles, mais c'est propre. Un seul écart et tout recommence.", "Désintox terminée. Attention : l'ancienne dose taperait bien plus fort maintenant." },
+    },
+    de = {
+        intro = "Substances Overhaul ist aktiv. Kippen, Joints und Koks wirken, machen süchtig und haben ihren Preis. Im Krankenhaus wirst du wieder zusammengeflickt.",
+        heart_pain = { "Uff... meine Brust. Das ist nicht gut.", "Das Herz stolpert... ich muss runterfahren." },
+        checkup_prompt = "Ärztlicher Check-up  $%d",
+        checkup_prompt_detox = "Check-up + Entzug  $%d",
+        checkup_hold = "%s halten",
+        checkup_noMoney = "Nicht genug Kohle für den Check-up.",
+        doctor_light = { "Der Doc sagt, meine Lunge ist etwas verdreckt. Ein paar Tage ohne Kippe und das wird wieder." },
+        doctor_medium = { "Der Doc hat mir das Röntgenbild gezeigt. Sah nicht gut aus." },
+        doctor_heavy = { "Der Doc sagt, meine Lunge sieht aus wie mit 80. Manches kommt nicht wieder." },
+        doctor_heart_light = { "Der Doc sagt, mein Herz arbeitet zu viel. „Lass das Pulver“, sagt er." },
+        doctor_heart_heavy = { "Der Doc sagt, mein Herz ist am Ende. Noch so eine Nacht und es macht schlapp." },
+        doctor_detox = { "Ein paar harte Stunden, aber ich bin clean. Ein Ausrutscher und alles geht von vorn los.", "Entzug geschafft. Vorsicht: die alte Dosis würde jetzt viel härter reinhauen." },
+    },
+    it = {
+        intro = "Substances Overhaul è attivo. Sigarette, canne e coca ora fanno effetto, danno dipendenza e si pagano. In ospedale ti rimettono in sesto.",
+        heart_pain = { "Ahia... il petto. Non va bene.", "Il cuore fa le bizze... devo darmi una calmata." },
+        checkup_prompt = "Visita medica  $%d",
+        checkup_prompt_detox = "Visita medica + disintossicazione  $%d",
+        checkup_hold = "Tieni premuto %s",
+        checkup_noMoney = "Non ho abbastanza soldi per la visita.",
+        doctor_light = { "Il dottore dice che i polmoni sono un po' sporchi. Niente che qualche giorno senza fumare non sistemi." },
+        doctor_medium = { "Il dottore mi ha fatto vedere la lastra. Non mi è piaciuto per niente." },
+        doctor_heavy = { "Il dottore dice che ho i polmoni di un ottantenne. Una parte non torna più." },
+        doctor_heart_light = { "Il dottore dice che il cuore lavora troppo. \"Molla la polvere\", dice." },
+        doctor_heart_heavy = { "Il dottore dice che il cuore è a pezzi. Un'altra serata così e potrebbe fermarsi." },
+        doctor_detox = { "Qualche ora dura, ma sono pulito. Basta una ricaduta e si ricomincia.", "Disintossicazione fatta. Attenzione: la dose di prima ora picchierebbe molto più forte." },
+    },
+    pl = {
+        intro = "Substances Overhaul działa. Szlugi, jointy i koka teraz działają, uzależniają i kosztują. W szpitalu cię poskładają.",
+        heart_pain = { "Au... klatka. Coś jest nie tak.", "Serce wariuje... trzeba zwolnić." },
+        checkup_prompt = "Badanie lekarskie  $%d",
+        checkup_prompt_detox = "Badanie + odwyk  $%d",
+        checkup_hold = "Przytrzymaj %s",
+        checkup_noMoney = "Za mało kasy na badanie.",
+        doctor_light = { "Lekarz mówi, że płuca są trochę zabrudzone. Kilka dni bez fajek i będzie dobrze." },
+        doctor_medium = { "Lekarz pokazał prześwietlenie. Nie wyglądało to dobrze." },
+        doctor_heavy = { "Lekarz mówi, że to płuca jak u osiemdziesięciolatka. Część już nie wróci." },
+        doctor_heart_light = { "Lekarz mówi, że serce za bardzo się męczy. „Odstaw proszek” – mówi." },
+        doctor_heart_heavy = { "Lekarz mówi, że serce jest w strzępach. Jeszcze jedna taka noc i może stanąć." },
+        doctor_detox = { "Kilka ciężkich godzin, ale jest czysto. Jedna wpadka i wszystko wraca.", "Odwyk za mną. Uwaga: dawna dawka teraz uderzyłaby dużo mocniej." },
+    },
+    ru = {
+        intro = "Substances Overhaul включён. Сигареты, косяки и кокс теперь действуют, вызывают зависимость и бьют по здоровью. В больнице подлатают.",
+        heart_pain = { "Ох... в груди колет. Это плохо.", "Сердце сбоит... надо притормозить." },
+        checkup_prompt = "Медосмотр  $%d",
+        checkup_prompt_detox = "Медосмотр + детокс  $%d",
+        checkup_hold = "Удерживать %s",
+        checkup_noMoney = "Не хватает денег на медосмотр.",
+        doctor_light = { "Врач говорит, лёгкие немного засорены. Пару дней без сигарет, и всё пройдёт." },
+        doctor_medium = { "Врач показал рентген. Зрелище так себе." },
+        doctor_heavy = { "Врач говорит, лёгкие как у восьмидесятилетнего. Часть уже не вернуть." },
+        doctor_heart_light = { "Врач говорит, сердце работает на износ. «Завязывай с порошком», — говорит." },
+        doctor_heart_heavy = { "Врач говорит, сердце совсем никуда. Ещё одна такая ночь — и может встать." },
+        doctor_detox = { "Пара тяжёлых часов, но теперь чисто. Один срыв — и всё сначала.", "Детокс пройден. Осторожно: прежняя доза теперь ударит гораздо сильнее." },
+    },
+}
+for lang, t in pairs(CARE) do
+    local target = M.texts[lang]
+    if target then
+        for k, v in pairs(t) do target[k] = v end
+    end
+end
+
 -- In GTA VI, LOCALIZATION::GET_CURRENT_LANGUAGE returns a hash, not an index.
 -- Known hashes go here. The mod logs the hash it sees, so players of other
 -- languages can report theirs ("game language id <number>" in vise.log).

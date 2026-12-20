@@ -42,6 +42,7 @@ class Game:
         self.logs = []
         self.keys_pressed = set()
         self.keys_down = set()
+        self.timers = []            # vise.timer.after callbacks: (due, f)
 
     def native(self, name, sig, *args):
         self.calls.append((name, args))
@@ -130,7 +131,9 @@ class Game:
         return sum(1 for n, _ in self.calls if n == name)
 
 
-def make_runtime(game, storage=None):
+def make_runtime(game, storage=None, release=False):
+    """release=False lets the "test" keys work with the debug panel closed
+    (as most checks below press HOME / PAGEUP / INSERT on their own)."""
     L = lua51.LuaRuntime(unpack_returned_tuples=True)
     G = L.globals()
     storage = {} if storage is None else storage
@@ -165,7 +168,7 @@ def make_runtime(game, storage=None):
     ev.on = lambda *a: 1
     vise.events = ev
     tm = L.eval("{}")
-    tm.after = lambda ms, f: timers.append(f) or 1
+    tm.after = lambda ms, f: game.timers.append((game.timer + ms, f)) or 1
     vise.timer = tm
     ui = L.eval("{}")
     ui.on_hud = lambda f: huds.append(f)
@@ -174,12 +177,19 @@ def make_runtime(game, storage=None):
     ui.draw_text = lambda *a: None
     vise.ui = ui
     G.vise = vise
-    L.execute(BUNDLE)
+    code = BUNDLE
+    if not release:
+        code = code.replace("testKeysNeedPanel = true", "testKeysNeedPanel = false", 1)
+    L.execute(code)
     return L, ticks, huds, storage
 
 
 def step(game, ticks, ms=100):
     game.timer += ms
+    due = [t for t in game.timers if t[0] <= game.timer]
+    game.timers = [t for t in game.timers if t[0] > game.timer]
+    for _, f in due:
+        f()
     for f in ticks:
         f(ms / 1000)
     game.keys_pressed.clear()
@@ -448,7 +458,7 @@ def main():
     g.focus_active = False
     results = [s for s in g.logs if "AUTOTEST result" in s]
     check(any("AUTOTEST Focus write" in s for s in g.logs), "autotest checks Focus writing")
-    check(len(results) == 14 * 3, f"autotest logs every step ({len(results)} lines)")
+    check(len(results) == 15 * 3, f"autotest logs every step ({len(results)} lines)")
     check(any("AUTOTEST result 14: cocaine overdose" in s for s in g.logs), "autotest step 14 really is a cocaine overdose")
     check(any("AUTOTEST result 11: cocaine crash" in s for s in g.logs), "autotest step 11 really is the comedown")
     check(any("AUTOTEST done" in s for s in g.logs), "autotest finishes")
@@ -546,7 +556,7 @@ def main():
     for _ in range(5):
         step(g4, ticks4)
     check(amber_y() is None, "the bar is gone when you die")
-    check(any("nicotine in blood reset" in s for s in g4.logs), "dying resets the nicotine in blood")
+    check(any("what was in the blood is gone" in s for s in g4.logs), "dying resets the nicotine in blood")
     g4.dead = False
 
     # Withdrawal: the empty bar flashes red every now and then.
@@ -667,7 +677,7 @@ def main():
     g8b.coords = (-1090.0, 950.0, 6.6)   # 10 m from Vice City Hospital
     for _ in range(8):
         step(g8b, ticks8b)
-    check(any("near hospital 1 (lungs 80)" in s for s in g8b.logs), "notices the hospital nearby" + ("" if lung_ok else " (save not loaded)"))
+    check(any("near hospital 1 (lungs 80," in s for s in g8b.logs), "notices the hospital nearby" + ("" if lung_ok else " (save not loaded)"))
     texts = []
     L8b.globals().vise.ui.draw_text = lambda *a: texts.append(a)
     for h in huds8b:
@@ -1003,6 +1013,7 @@ def main():
     check(not any(abs(r[2] - 760) < 1 for r in gt.rects), "numpad / hides the 'test done' banner")
 
     coke_logs = test_cocaine()
+    coke_logs += test_v19()
 
     errors = [s for s in gt.logs + coke_logs + gs.logs + gj.logs + gg.logs + gp.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
@@ -1173,6 +1184,133 @@ def test_cocaine():
         if "dependence +" in line:
             gains.append(float(line.split("dependence +")[1].split(" ")[0]))
     check(len(gains) >= 5, f"collected {len(gains)} dependence rolls: {gains}")
+    return all_logs
+
+
+def with_state(game, lua_state, storage=None, release=False):
+    L_, t_, h_, st_ = make_runtime(game, storage, release)
+    st_["state_player"] = L_.eval(lua_state)
+    return L_, t_, h_, st_
+
+
+def saved(storage, key):
+    st = storage.get("state_player")
+    return st[key] if st is not None else None
+
+
+def test_v19():
+    print("-- v1.9: test keys, first-run line, heart, check-up with detox --")
+    all_logs = []
+
+    # 1. Release build: the test keys do nothing with the panel closed.
+    g = Game()
+    L, ticks, huds, storage = make_runtime(g, release=True)
+    for _ in range(10):
+        step(g, ticks)
+    press(g, ticks, "HOME")
+    press(g, ticks, "INSERT")
+    press(g, ticks, "PAGEUP")
+    check(not any("cocaine bag (key" in s or "cigarette (key" in s or "joint (key" in s
+                  for s in g.logs), "panel closed: HOME / INSERT / PAGEUP do nothing")
+    press(g, ticks, "END")
+    press(g, ticks, "INSERT")
+    check(any("cocaine bag (key" in s for s in g.logs), "panel open: INSERT gives a test bag")
+    all_logs += g.logs
+
+    # 2. First-run line, once.
+    for _ in range(70):
+        step(g, ticks)
+    intro = [s for s in g.logs if "Substances Overhaul activado" in s or "Substances Overhaul is on" in s]
+    check(len(intro) == 1 and storage.get("introShown") == "1", f"the first-run line shows once ({len(intro)})")
+    g2 = Game()
+    L2, ticks2, _, _ = make_runtime(g2, storage)
+    for _ in range(100):
+        step(g2, ticks2)
+    check(not any("Substances Overhaul activado" in s or "Substances Overhaul is on" in s for s in g2.logs),
+          "the first-run line does not come back")
+
+    # 3. Bags wear the heart down, and an overdose much more.
+    g3 = Game()
+    L3, ticks3, _, st3 = make_runtime(g3)
+    for _ in range(10):
+        step(g3, ticks3)
+    for _ in range(3):
+        press(g3, ticks3, "INSERT")
+        for _ in range(10):
+            step(g3, ticks3)
+    for _ in range(60):
+        step(g3, ticks3, 1000)
+    heart = saved(st3, "heart") or 0
+    check(heart > 3 * 1.5 + 1, f"bags and the overdose damage the heart ({heart:.1f})")
+    all_logs += g3.logs
+
+    # 4. A damaged heart gives out sooner: two bags are an overdose.
+    def two_bags(heart_):
+        gx = Game()
+        Lx, tx, _, _ = with_state(gx, "{v=1, heart=%d, subs={}}" % heart_)
+        for _ in range(10):
+            step(gx, tx)
+        for _ in range(2):
+            press(gx, tx, "INSERT")
+            for _ in range(10):
+                step(gx, tx)
+        return gx
+    healthy, weak = two_bags(0), two_bags(100)
+    check(not any("stage overdose" in s for s in healthy.logs), "healthy heart: two bags are no overdose")
+    check(any("stage overdose" in s for s in weak.logs), "wrecked heart: two bags are an overdose")
+
+    # 5. Chest pains with a damaged heart: they cost health, never below 25.
+    g5 = Game()
+    L5, ticks5, _, _ = with_state(g5, "{v=1, heart=100, subs={}}")
+    for _ in range(40 * 60):
+        step(g5, ticks5, 1000)
+        if g5.health < 130:
+            g5.health += 1   # the game's own regen
+    pains = [s for s in g5.logs if "chest pain (heart" in s]
+    check(len(pains) >= 1, f"a wrecked heart gives chest pains ({len(pains)} in 40 min)")
+    check(any(n == "CAMERA::SHAKE_GAMEPLAY_CAM" for n, _ in g5.calls), "a chest pain jolts the camera")
+    g5.health = 27
+    for _ in range(60 * 60):
+        step(g5, ticks5, 1000)
+    check(g5.health >= 25, f"chest pains never take you below 25 ({g5.health})")
+    healthy_pains = [s for s in healthy.logs if "chest pain" in s]
+    check(not healthy_pains, "a healthy heart has no chest pains")
+    all_logs += g5.logs
+
+    # 6. Hospital: heart + detox, in one visit.
+    g6 = Game()
+    g6.wallet = 10000
+    L6, ticks6, huds6, st6 = with_state(g6, "{v=1, lungs=0, heart=60, subs={cocaine={dependence=60, tolerance=50}}}")
+    for _ in range(3):
+        step(g6, ticks6)
+    g6.coords = (-1090.0, 950.0, 6.6)
+    for _ in range(8):
+        step(g6, ticks6)
+    check(any("near hospital 1" in s and "detox cocaine" in s for s in g6.logs), "the hospital offers a detox to a coke addict")
+    texts = []
+    L6.globals().vise.ui.draw_text = lambda *a: texts.append(a)
+    for h in huds6:
+        h()
+    check(any("$2300" in str(t[2]) for t in texts), "price: heart $800 + detox $1500 = $2300 " + str([t[2] for t in texts if "$" in str(t[2])]))
+    g6.keys_down.add("F")
+    for _ in range(17):
+        step(g6, ticks6)
+    g6.keys_down.discard("F")
+    check(g6.wallet == 7700, f"charges $2300 ({g6.wallet} left)")
+    for _ in range(60):
+        step(g6, ticks6)
+    check(any("detox cocaine: dependence 60 -> 17" in s for s in g6.logs), "detox leaves dependence just under craving (17)")
+    check(any("heart 60 -> 15" in s for s in g6.logs), "the doctor leaves the heart at 15")
+    check(g6.clock[0] == 20, f"eight hours go by with a detox ({g6.clock[0]}:00)")
+    for _ in range(120):
+        step(g6, ticks6)
+    check(any("corazón" in s for s in g6.logs) and any("Desintoxicación" in s or "limpio" in s for s in g6.logs),
+          "the doctor talks about the heart, then the detox")
+    texts.clear()
+    for h in huds6:
+        h()
+    check(not any("$" in str(t[2]) for t in texts), "nothing left to treat: no offer")
+    all_logs += g6.logs
     return all_logs
 
 

@@ -2,7 +2,23 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 1.8 covers **cigarettes**, **joints** and **cocaine**. Alcohol and the rest come next, on the same engine.
+Version 1.9 covers **cigarettes**, **joints** and **cocaine**. Alcohol and the rest come next, on the same engine.
+
+## Quick start
+
+1. Install VISE 0.5.2 or newer and copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder (details in [Install](#install)).
+2. Play. There is nothing to learn: smoke, toke or take a bag from the game's own inventory, as usual.
+3. Your character tells you what is going on (subtitles at the bottom), and a thin bar under the game's bars shows how much high you have left. When the bar flashes red, your body wants more.
+4. Hooked, coughing or with chest pains? Walk into a hospital and pay for a check-up.
+
+No keys are needed to play. The keys further down are for testing and tuning only.
+
+## What's new in 1.9
+
+- **Heart:** cocaine wears it down. Chest pains, earlier overdoses, slower healing.
+- **Medical check-up:** the hospital now treats the lungs and the heart, and gets you off any habit (detox).
+- **Test keys** (`HOME`, `PAGEUP`, `INSERT`, `DELETE` + `HOME`) only work with the debug panel open, so nobody gets a free smoke or loses their progress by accident.
+- **First-run line:** the first time the mod runs, your character says in one line what it does.
 
 ## Why
 
@@ -18,7 +34,7 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 - **Chain smoking** (3 or more in a row): you walk like a drunk and the camera sways, plus a light tremor.
 - **Death:** dying clears the nicotine in your blood; tolerance, dependence and lungs stay.
 - **Lungs:** damage builds up over time. It causes coughing, stamina that drains up to 2.5x faster and recharges slower, and slower health regen. Lungs heal very slowly after an hour without smoking.
-- **Lung check-up:** walk up to a hospital on foot (Vice City Hospital or St. Vitus Medical) with lung damage above 15 and pay for a check-up: $250 for light damage, $800 for medium, $2000 for heavy. The screen goes black, two hours pass, the doctor tells you how bad it was, and your lungs come out at 15 at most. It uses the game's own "press Y" prompt when your VISE build has it; otherwise hold **F** (pad **Y**) for 1.5 s. Money comes out of your wallet when VISE can do it (game 1.0.2.1); otherwise the visit is free.
+- **Medical check-up:** see [Hospital](#hospital).
 - **Jason and Lucia:** each one has their own body (tolerance, dependence, lungs). Jason starts with some tolerance, he has smoked before.
 - **Cutscenes:** in cutscenes, black screens and character switches the mod touches nothing and shows nothing. Your body keeps going.
 - **Sleeping and time skips:** when the game clock jumps an hour or more, each hour counts as 15 minutes for your body (`sleepMinutesPerHour`): nicotine clears, cravings grow, lungs heal.
@@ -54,6 +70,8 @@ In the base game a bag of cocaine turns on the game's stamina boost. With the mo
 - **Tolerance** builds fast in a binge (+6 per bag), so each bag of the same night hits less, and fades in a few hours (6 points per hour).
 - **Ice-blue bar:** the cocaine high has its own bar, under the joint one, with the same behaviour as the others.
 
+- **Heart:** see below. Cocaine is the one that wears your heart down.
+
 **How the mod recognises a bag.** Every inventory item you use is written to `vise.log` (`ITEM used: id ..., prop ..., health ..., stamina ..., max stamina ...`) with what it did. A use counts as a bag of cocaine when:
 
 1. the prop in your hand is one of the game's cocaine bag models, or
@@ -62,28 +80,57 @@ In the base game a bag of cocaine turns on the game's stamina boost. With the mo
 
 If your game build never reports item use at all, a stamina boost with no smoking around it counts as a bag (`cocaineDetectByBoost`). Ids that must never count (an energy drink, say) go in `notCocaineItems`. `DELETE` + `INSERT` (with the debug panel closed) forgets the learned ids.
 
+## Heart
+
+Cocaine has a long-term cost, like the lungs have for smoking.
+
+- **Damage builds up:** +1.5 per bag, and an overdose strains it much more (+10 per minute at full strength). About 20 bags bring you to 30, where the trouble starts.
+- **Chest pains:** from heart damage 30, now and then a stab in the chest: the camera jolts, you lose 6 health (never below 25) and your character says so. At 60 damage it is about 2–3 an hour clean, and three times as often while you are high (five times in an overdose).
+- **Earlier overdoses:** a damaged heart lowers the overdose limit, up to 30 points at 100. With a wrecked heart, two bags close together are already an overdose.
+- **Slower healing:** from 50, health comes back slower (down to 0.6 at 100).
+- **Healing:** after 2 hours without a bag, 1.5 points per hour (60 to 30 takes about 20 hours of play). Or the hospital.
+- Dying does not reset it.
+
+## Hospital
+
+Walk up to a hospital on foot (Vice City Hospital or St. Vitus Medical). If there is something to treat, the game's own "press Y" prompt offers a **medical check-up** with its price. If your VISE build has no prompt, a box shows instead: hold **F** (pad **Y**) for 1.5 s.
+
+| What | When it is offered | Price | What the doctor does |
+|---|---|---|---|
+| Lungs | Lung damage above 15 | $250 light (up to 40), $800 medium (up to 70), $2000 heavy | Lungs down to 15 |
+| Heart | Heart damage above 15 | Same as the lungs | Heart down to 15 |
+| Detox | You are hooked: dependence where cravings start (nicotine 15, THC 30, cocaine 20) | $25 per point of dependence (cocaine 60 = $1500) | Clean blood, dependence just under where cravings start, 70% of the tolerance gone |
+
+Everything that applies goes into one visit and one price. The screen goes black, two hours pass (eight with a detox), and the doctor tells you how it went, one line per thing treated.
+
+After a detox one slip puts you back in craving, and with most of your tolerance gone the old dose hits much harder. Take it easy.
+
+Money comes out of your wallet when VISE can do it (game 1.0.2.1); otherwise the visit is free.
+
 ## Install
 
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.8.0 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.9.0 loaded`. The first time, your character says in one line that the mod is on.
 
 ## Keys
+
+You don't need any key to play. These are for testing and tuning.
 
 | Key | What it does |
 |---|---|
 | `END` | Open or close the debug panel |
-| `HOME` | "Test" smoke without a cigarette |
-| `PAGEUP` | "Test" joint |
-| `INSERT` | "Test" bag of cocaine |
 | `DELETE` + `INSERT` | Forget the item ids learned as cocaine (debug panel closed) |
-| `DELETE` + `HOME` | Reset the current character (back to where they start) |
 
 With the debug panel open:
 
-| Key | Puts you in |
+| Key | What it does |
 |---|---|
+| `HOME` | "Test" smoke without a cigarette |
+| `PAGEUP` | "Test" joint |
+| `INSERT` | "Test" bag of cocaine |
+| `DELETE` + `HOME` | Reset the current character (back to where they start) |
 | `NUMPAD1` | Clean (no nicotine at all) |
 | `NUMPAD2` | Buzz |
 | `NUMPAD3` | Craving |
@@ -97,11 +144,13 @@ With the debug panel open:
 | `DECIMAL` (numpad `.`) | Change the language of the messages (saved) |
 | `PAGEDOWN` | The last smoke was a joint (press again: it was a cigarette). Learns the item id |
 | `DELETE` + `PAGEDOWN` | Joint stages, one per press: high, greening out, craving, withdrawal, clean |
-| `DELETE` + `INSERT` | Cocaine stages, one per press: clean, high, comedown, craving, withdrawal, overdose |
+| `DELETE` + `INSERT` | Cocaine stages, one per press: clean, high, comedown, craving, withdrawal, overdose, weak heart |
 | `MULTIPLY` (numpad `*`) | Sound probe: plays the game's pain sounds 0–40 to find a cough; put the numbers in `coughSounds` (default 3 and 6) |
 | `DIVIDE` (numpad `/`) | Start or stop the guided test session (see below) |
 
 Presets change your real progress. `NUMPAD1` or `DELETE` + `HOME` brings you back to zero.
+
+To have the test keys work with the panel closed (as before 1.9), set `testKeysNeedPanel = false` in `CONFIG`.
 
 Keys, language and every tuning value are in `CONFIG` at the top of `substances_overhaul.luau`.
 
@@ -113,9 +162,9 @@ GTA VI reports its language as a hash, and only the English one is known so far.
 
 ## Debug panel and automatic test
 
-The panel shows the current **stage** at the top (Normal, Buzz, Craving, Withdrawal, Overdose), then your body numbers (nicotine, tolerance, dependence, lungs), a cocaine section (stage, level, tolerance, dependence and the last bag's roll, the item in your hand and how many ids were learned), the effects that are active right now, and whether the health refund, Focus control and drunk walk work in your game build.
+The panel shows the current **stage** at the top (Normal, Buzz, Craving, Withdrawal, Overdose), then your body numbers (nicotine, tolerance, dependence, lungs), a cocaine section (stage, level, tolerance, dependence and the last bag's roll, heart damage and chest pains per minute, the item in your hand and how many ids were learned), the effects that are active right now, and whether the health refund, Focus control and drunk walk work in your game build.
 
-`NUMPAD9` runs every preset for 10 seconds each (the 8 nicotine ones, then the 6 cocaine ones), logs what the mod is doing at each step to `vise.log` (lines starting with `AUTOTEST`), and puts your real progress back at the end. Use Focus during the steps and the log also shows how fast it drained compared to the game (for example `x0.63` in the buzz step).
+`NUMPAD9` runs every preset for 10 seconds each (the 8 nicotine ones, then the 7 cocaine ones), logs what the mod is doing at each step to `vise.log` (lines starting with `AUTOTEST`), and puts your real progress back at the end. Use Focus during the steps and the log also shows how fast it drained compared to the game (for example `x0.63` in the buzz step).
 
 While playing, the mod also logs every stage change and a status line every 10 seconds while something is going on. Set `verboseLog = false` in `CONFIG` to turn that off.
 
@@ -135,13 +184,13 @@ The steps and keys are in `src/substances_testmode.luau` and `CONFIG` (`testMode
 
 ## Save data
 
-Progress (nicotine, THC, cocaine, tolerance, dependence, lungs) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
+Progress (nicotine, THC, cocaine, tolerance, dependence, lungs, heart) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
 
 ## Development
 
 - Source lives in `src/`. `python tools/build.py` bundles it into single files in `dist/scripts/`, so the game does not need `require()`.
 - `python tools/simulate.py` shows how the numbers evolve for different play styles; `python tools/calibrate.py` checks them against the design targets.
-- `python tools/test_fake_game.py` runs the mod against a fake game (cigarette, joint and cocaine detection, Focus control, stages, debug presets, autotest, guided test session).
+- `python tools/test_fake_game.py` runs the mod against a fake game (cigarette, joint and cocaine detection, Focus control, stages, debug presets, autotest, guided test session, heart, check-up and detox).
 - Both tools need `pip install lupa`.
 - To add a new substance: add a substance and at least one product in `src/substances_data.luau`, its lines in `src/substances_lang.luau`, and an entry in `BAR_SPECS` in `src/main.luau` if it should have a bar.
 
@@ -216,6 +265,22 @@ Cocaine uses the same model too, with a random dependence roll and a comedown:
 | Three bags 1–2 min apart | Overdose for about a minute and a half |
 | Tolerance 100 | High ~3 min |
 | Dependence 40 | Craving ~20 min after a bag, withdrawal ~30 min after |
+
+The heart (cocaine only):
+
+| | Goes up with | Goes down with |
+|---|---|---|
+| Heart (0–100) | +1.5 per bag, +10 per minute of full overdose | 1.5 points per hour, after 2 h clean |
+
+- **Chest pains:** from 30. `0.1 × (heart − 30) / 70` per minute, ×(1 + 2 × high), where the high counts double in an overdose.
+- **Overdose limit:** `95 + tolerance × 0.4 − 30 × heart / 100`.
+
+| | Result |
+|---|---|
+| 20 bags, one every 30 min | Heart 30: chest pains start |
+| 40 bags, one every 20 min | Heart 60: ~2.6 pains an hour clean, ~7.7 high |
+| Heart 100 | Two bags 1 min apart: overdose |
+| Clean | Heart 60 → 30 in about 20 h of play |
 
 ## License
 
