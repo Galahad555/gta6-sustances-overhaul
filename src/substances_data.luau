@@ -175,6 +175,70 @@ M.substances = {
             },
         },
     },
+
+    -- THC (joints). Not very addictive: dependence grows slowly and only
+    -- heavy, constant use leads to (mild) withdrawal. The high lasts longer
+    -- than a cigarette's buzz and tolerance builds fast and fades slowly.
+    thc = {
+        label = "THC",
+
+        -- Blood level: halves every 25 min. Drives the "greening out" (too
+        -- much at once) and, for heavy users, craving and withdrawal.
+        halfLifeMin = 25,
+
+        -- Craving only from dependence 30 (about 20 joints without a long
+        -- break). Nicotine starts at 15 (about 8 cigarettes).
+        cravingScale = 0.3,
+        cravingMinDependence = 30,
+        withdrawalAt = 0.5,
+
+        -- Tolerance: +6 per joint, fades 3 points per hour. At 100 a joint
+        -- works at 40%.
+        toleranceGainPerDose = 6,
+        toleranceDecayPerMin = 1 / 20,
+        toleranceMaxReduction = 0.6,
+
+        -- Dependence: +1.5 per joint; after 2 hours without smoking it fades
+        -- 1 point per hour.
+        dependenceGainPerDose = 1.5,
+        dependenceDecayPerMin = 1 / 60,
+        dependenceDecayDelayMin = 120,
+
+        -- The high: the kick halves every 4.5 min. First joints ~9 min,
+        -- tolerance 50 ~5 min, tolerance 100 ~3 min.
+        rushHalfLifeMin = 4.5,
+        buzzKickAt = 8,
+        buzzKickAtMaxTol = 25,
+        buzzFullAbove = 35,
+        buzzMaxStack = 1.5,
+
+        -- Greening out: 3 joints in a row when you are not used to it
+        -- (4 or more with tolerance 50).
+        overdoseAt = 90,
+        overdoseTolBonus = 0.6,
+        overdoseRange = 30,
+
+        effects = {
+            buzz = {
+                focusDrainMult = 0.75,        -- Focus drains at 0.75 speed while high
+                focusDrainMultStrong = 0.6,   -- ...0.6 with two joints stacked
+                healthRechargeMult = 1.5,     -- relaxed, less pain: health comes back faster
+                staminaDepletionMult = 1.25,  -- a bit lazy: stamina runs out sooner
+                sway = 1.0,                   -- light camera sway, only with a strong high
+            },
+            craving = {},
+            withdrawal = {
+                focusDrainMult = 1.2,         -- irritable: Focus drains a bit faster
+                healthRechargeMult = 0.85,
+                staminaRechargeMult = 0.9,
+            },
+            overdose = {
+                dizziness = 0.8,              -- greening out: wobbly walk
+                staminaRechargeMult = 0.7,
+                focusRegen = false,
+            },
+        },
+    },
 }
 
 M.products = {
@@ -208,6 +272,16 @@ M.products = {
         dependenceMult = 0.8,
         toleranceMult = 0.6,
         lungDamage = 0.3,
+    },
+    -- The game's joint.
+    joint = {
+        label = "Joint",
+        substance = "thc",
+        dose = 40,
+        buzz = true,
+        dependenceMult = 1.0,
+        toleranceMult = 1.0,
+        lungDamage = 0.8,
     },
     patch = {
         label = "Patch",

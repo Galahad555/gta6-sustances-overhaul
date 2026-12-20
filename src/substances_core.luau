@@ -299,6 +299,7 @@ function Core.modifiers(self)
         coughPerMin = 0,
         staminaDepletionMult = 1,
         healthDrainPerSec = 0,
+        sway = 0,                 -- light camera sway (a strong high), 0..1
     }
 
     for id in pairs(self.subs) do
@@ -325,6 +326,8 @@ function Core.modifiers(self)
             m.staminaRechargeMult = m.staminaRechargeMult * mult("staminaRechargeMult")
             m.staminaDepletionMult = m.staminaDepletionMult * mult("staminaDepletionMult")
             m.healthRechargeMult = m.healthRechargeMult * mult("healthRechargeMult")
+            -- Sway only once the high is strong (above half strength).
+            if fx.sway then m.sway = m.sway + fx.sway * clamp((t - 0.5) / 0.75, 0, 1) end
             if fx.focusRegen == false and t >= 0.25 then m.focusRegen = false end
             if fx.aimTremor then m.aimTremor = m.aimTremor + fx.aimTremor * math.min(t, 1) end
             if fx.dizziness then m.dizziness = m.dizziness + fx.dizziness * math.min(t, 1) end
@@ -353,6 +356,7 @@ function Core.modifiers(self)
 
     m.aimTremor = clamp(m.aimTremor, 0, 1)
     m.dizziness = clamp(m.dizziness, 0, 1)
+    m.sway = clamp(m.sway, 0, 1)
     m.focusDrainMult = clamp(m.focusDrainMult, 0.2, 4)
     m.staminaRechargeMult = clamp(m.staminaRechargeMult, 0.5, 2)
     m.healthRechargeMult = clamp(m.healthRechargeMult, 0.2, 2)
