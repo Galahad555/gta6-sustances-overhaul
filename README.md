@@ -40,7 +40,7 @@ In the base game a joint takes a little health and overcharges Focus, like a str
 - **Lungs:** a joint does 0.8 of a cigarette's damage. If you are not used to weed, a puff can make you cough.
 - **Green bar:** the joint high has its own bar, under the nicotine one, with the same behaviour (fills while you smoke, drains during the high, flashes red when you crave).
 
-**How the mod tells a joint from a cigarette.** Both are smoked the same way (puffs that cost 3 health), so the mod looks at the id of the item you are using, which `vise.log` shows on every puff (`item ... (1234ABCD)`). The first time you smoke a joint it counts as a cigarette: open the debug panel (`END`) and press numpad `-`. The mod takes that smoke back, counts it as a joint, and remembers the item id (saved), so from then on joints are recognised on their own. Press numpad `-` again if it was a cigarette after all. Ids can also be listed in `jointItems` in `CONFIG`.
+**How the mod tells a joint from a cigarette.** Both are smoked the same way (puffs that cost 3 health), so the mod looks at the id of the item you are using, which `vise.log` shows on every puff (`item ... (1234ABCD)`). The first time you smoke a joint it counts as a cigarette: open the debug panel (`END`) and press `PAGEDOWN`. The mod takes that smoke back, counts it as a joint, and remembers the item id (saved), so from then on joints are recognised on their own. Press `PAGEDOWN` again if it was a cigarette after all. Ids can also be listed in `jointItems` in `CONFIG`.
 
 ## Install
 
@@ -73,8 +73,8 @@ With the debug panel open:
 | `NUMPAD9` | Automatic test of every stage (see below) |
 | `NUMPAD0` | Freeze or unfreeze the addiction clock |
 | `DECIMAL` (numpad `.`) | Change the language of the messages (saved) |
-| `SUBTRACT` (numpad `-`) | The last smoke was a joint (press again: it was a cigarette). Learns the item id |
-| `DIVIDE` (numpad `/`) | Joint stages, one per press: high, greening out, craving, withdrawal, clean |
+| `PAGEDOWN` | The last smoke was a joint (press again: it was a cigarette). Learns the item id |
+| `DELETE` + `PAGEDOWN` | Joint stages, one per press: high, greening out, craving, withdrawal, clean |
 | `MULTIPLY` (numpad `*`) | Sound probe: plays the game's pain sounds 0–40 to find a cough; put the numbers in `coughSounds` (default 3 and 6) |
 
 Presets change your real progress. `NUMPAD1` or `DELETE` + `HOME` brings you back to zero.

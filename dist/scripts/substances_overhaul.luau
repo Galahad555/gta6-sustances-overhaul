@@ -27,8 +27,8 @@
 --     NUMPAD0      freeze/unfreeze the addiction clock
 --     DECIMAL      change the language of the messages (numpad "." key)
 --     MULTIPLY     sound probe: plays the game's pain sounds to find a cough (numpad "*")
---     SUBTRACT     "that was a joint" / "no, it was a cigarette" (numpad "-")
---     DIVIDE       joint stages: high, greening out, withdrawal, clean (numpad "/")
+--     PAGEDOWN     "that was a joint" / "no, it was a cigarette"
+--     DELETE + PAGEDOWN  joint stages: high, greening out, craving, withdrawal, clean
 -- ============================================================================
 
 -- ---------------------------------------------------------------- CONFIG ----
@@ -36,8 +36,8 @@ local CONFIG = {
     debugKey = "END",
     testSmokeKey = "HOME",
     testJointKey = "PAGEUP",
-    relabelKey = "SUBTRACT",    -- panel open: the last smoke was a joint (or, again, a cigarette)
-    jointPresetKey = "DIVIDE",  -- panel open: cycle the joint stages
+    relabelKey = "PAGEDOWN",    -- panel open: the last smoke was a joint (or, again, a cigarette)
+                                -- panel open, with resetModifierKey held: cycle the joint stages
     resetModifierKey = "DELETE",
 
     -- "auto" follows the game's language. Or force one: "en", "es", "pt",
@@ -81,12 +81,12 @@ local CONFIG = {
     ignoreItems = {},
     -- Joints are smoked like cigarettes (puffs that cost a little health).
     -- Item ids listed here count as joints. The mod also learns them: after
-    -- smoking a joint, open the debug panel and press numpad "-".
+    -- smoking a joint, open the debug panel and press PAGEDOWN.
     jointItems = {},
     puffsPerJoint = 9,
     jointCoughBelowTolerance = 30, -- not used to it: a puff can make you cough
     jointCoughChance = 0.35,
-    relabelWithinMin = 30,         -- numpad "-" fixes a smoke up to this long ago
+    relabelWithinMin = 30,         -- PAGEDOWN fixes a smoke up to this long ago
 
     -- Shaky hands (camera shake amplitude) at full withdrawal.
     tremorIdleAmplitude = 0.3,  -- always, while walking around
@@ -1183,7 +1183,7 @@ local G = {
     realDt = 0,
     wheel = false,
     thcStage = "normal",
-    lastSmoke = nil,        -- the last smoke session, so numpad "-" can relabel it
+    lastSmoke = nil,        -- the last smoke session, so PAGEDOWN can relabel it
     simSec = 0,             -- seconds the body clock has run (for relabelling)
     jointPreset = 0,
     joints = 0,             -- whole joints finished this session of play
@@ -1209,7 +1209,7 @@ local G = {
 
 -- ------------------------------------------------------------ ITEM KINDS ----
 -- Which items are joints: CONFIG.jointItems plus the ones the player taught
--- the mod with numpad "-" (saved). Ids are compared as unsigned 32-bit.
+-- the mod with PAGEDOWN (saved). Ids are compared as unsigned 32-bit.
 local function itemKey(item)
     if type(item) ~= "number" then return nil end
     if item < 0 then item = item + 4294967296 end
@@ -1610,7 +1610,7 @@ local function finishCigarette(S, how)
     vise.events.emit("substances:used", { product = S.product, effectiveness = S.effectiveness })
 end
 
--- Numpad "-": the last smoke was the other thing. Puts the body back to how
+-- PAGEDOWN: the last smoke was the other thing. Puts the body back to how
 -- it was before that smoke, counts it as the right product, replays the time
 -- since, and remembers the item for next time.
 local function relabelLastSmoke()
@@ -1860,7 +1860,7 @@ local function applyPreset(i)
     log("DEBUG preset " .. G.preset)
 end
 
--- Numpad "/" cycles these (THC only; nicotine and lungs stay as they are).
+-- DELETE + PAGEDOWN cycles these (THC only; nicotine and lungs stay as they are).
 local JOINT_PRESETS = {
     { name = "Joint: high", level = 40, tolerance = 10, dependence = 5, rush = 40 },
     { name = "Joint: greening out", level = 140, tolerance = 5, dependence = 5, rush = 60 },
@@ -1996,10 +1996,11 @@ local function handleKeys(ped)
         end
     end
     if vise.input.just_pressed(CONFIG.relabelKey) then
-        relabelLastSmoke()
-    end
-    if vise.input.just_pressed(CONFIG.jointPresetKey) and not G.autotest then
-        nextJointPreset()
+        if vise.input.is_down(CONFIG.resetModifierKey) then
+            if not G.autotest then nextJointPreset() end
+        else
+            relabelLastSmoke()
+        end
     end
     if vise.input.just_pressed("NUMPAD0") and not G.autotest then
         G.frozen = not G.frozen
@@ -2708,8 +2709,8 @@ local function panelLines(h)
     add("NUMPAD7 heavy smoker  8 wrecked lungs", "dim")
     add("NUMPAD9 autotest   0 freeze   HOME smoke   END close", "dim")
     add("NUMPAD * sound probe (find a cough sound)", "dim")
-    add("PAGEUP test joint   NUMPAD - last smoke was a joint / cigarette", "dim")
-    add("NUMPAD / joint stages (high, greening out, craving, withdrawal, clean)", "dim")
+    add("PAGEUP test joint   PAGEDOWN last smoke was a joint / cigarette", "dim")
+    add("DELETE + PAGEDOWN joint stages (high, greening out, craving, withdrawal, clean)", "dim")
     add(string.format("NUMPAD . language: %s%s   (game id %s)", langChoice,
         langChoice == "auto" and (" = " .. langCurrent) or "", tostring(gameLangId)), "dim")
     return L
