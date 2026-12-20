@@ -830,9 +830,9 @@ def main():
           "an unknown item still counts as a cigarette, and its id is logged")
     hp_before = gj.health
     press(gj, ticksj, "END")
-    press(gj, ticksj, "SUBTRACT")
+    press(gj, ticksj, "PAGEDOWN")
     check(any("relabel: last smoke" in s and "is now a joint" in s and "1234ABCD learned" in s for s in gj.logs),
-          "numpad - relabels the last smoke as a joint and learns its item id")
+          "PAGEDOWN relabels the last smoke as a joint and learns its item id")
     jl = stj.get("jointItems")
     check(jl is not None and "1234ABCD" in list(jl.values()), "the learned joint id is saved")
     state = stj.get("state_player")
@@ -909,11 +909,12 @@ def main():
     for _ in range(20):
         step(gp, ticksp)
     press(gp, ticksp, "END")
+    gp.keys_down.add("DELETE")
     for _ in range(4):
-        press(gp, ticksp, "DIVIDE")
+        press(gp, ticksp, "PAGEDOWN")
         for _ in range(30):
             step(gp, ticksp)
-    check(any("DEBUG preset / Joint: withdrawal" in s for s in gp.logs), "numpad / cycles the joint stages")
+    check(any("DEBUG preset / Joint: withdrawal" in s for s in gp.logs), "DELETE + PAGEDOWN cycles the joint stages")
     texts = []
     Lp.globals().vise.ui.draw_text = lambda *a: texts.append(str(a[2]))
     for h in hudsp:
