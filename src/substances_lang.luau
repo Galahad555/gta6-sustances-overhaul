@@ -152,6 +152,99 @@ M.texts = {
     },
 }
 
+-- Cocaine lines, merged into the tables above (kept apart so each substance's
+-- text is easy to find). Lines avoid gendered words: Jason and Lucia both say them.
+local COCAINE = {
+    en = {
+        coke_buzz = { "Ohhh yeah. I can do anything.", "Whoa... that's the good stuff." },
+        coke_buzzWeak = { "That barely did anything...", "Gonna need more than one bump." },
+        coke_relief = { "That's better. Way better.", "There it is... back in business." },
+        coke_crash = { "Ugh, coming down. Everything feels heavy.", "And there goes the high. Feel like garbage." },
+        coke_craving = { "Could really go for a bump right now...", "Where'd I put that bag..." },
+        coke_withdrawal = { "Can't even get up... need a line.", "Running on empty. I need some blow." },
+        coke_overdose = { "Heart's going crazy... too much.", "Whoa, whoa... chest is pounding." },
+        coke_hooked = { "Damn... I already want another one.", "One more wouldn't hurt... right?" },
+        coke_forgot = "Substances Overhaul: learned cocaine items forgotten.",
+    },
+    es = {
+        coke_buzz = { "Uhh, sí... me siento invencible.", "Uf... esta merca está buenísima." },
+        coke_buzzWeak = { "Ni me movió...", "Con un tiro ya no me alcanza." },
+        coke_relief = { "Ahora sí. Mucho mejor.", "Ahí está... volví." },
+        coke_crash = { "Uf, el bajón. Me pesa todo.", "Se fue el viaje. Me siento una mierda." },
+        coke_craving = { "Me vendría bárbaro un tiro ahora...", "¿Dónde dejé la bolsita...?" },
+        coke_withdrawal = { "No me puedo ni levantar... necesito un tiro.", "No doy más. Necesito falopa." },
+        coke_overdose = { "El corazón me va a mil... me pasé.", "Pará, pará... me late todo el pecho." },
+        coke_hooked = { "La puta... ya quiero otro.", "Uno más no hace nada... ¿no?" },
+        coke_forgot = "Substances Overhaul: ítems de cocaína aprendidos borrados.",
+    },
+    pt = {
+        coke_buzz = { "Aaah, isso... me sinto invencível.", "Nossa... esse pó é dos bons." },
+        coke_buzzWeak = { "Nem senti nada...", "Uma carreira só não dá mais." },
+        coke_relief = { "Agora sim. Bem melhor.", "Aí está... voltei." },
+        coke_crash = { "Putz, a bad bateu. Tá tudo pesado.", "Acabou a brisa. Tô um lixo." },
+        coke_craving = { "Uma carreira agora cairia bem...", "Cadê aquele saquinho..." },
+        coke_withdrawal = { "Não consigo nem levantar... preciso de pó.", "Tô no bagaço. Preciso de uma carreira." },
+        coke_overdose = { "O coração tá disparado... exagerei.", "Calma, calma... o peito tá batendo forte." },
+        coke_hooked = { "Caramba... já quero outra.", "Só mais uma não faz mal... né?" },
+    },
+    fr = {
+        coke_buzz = { "Ohh ouais... je suis invincible.", "Putain... elle est bonne, celle-là." },
+        coke_buzzWeak = { "J'ai presque rien senti...", "Une trace, ça suffit plus." },
+        coke_relief = { "Ah, ça va mieux. Beaucoup mieux.", "Voilà... je suis de retour." },
+        coke_crash = { "La descente... tout est lourd.", "C'est fini, le trip. Je me sens comme une merde." },
+        coke_craving = { "Une petite trace, là, ça serait parfait...", "Où j'ai mis le pochon..." },
+        coke_withdrawal = { "J'arrive même pas à bouger... il me faut une trace.", "Je suis à plat. Il me faut de la coke." },
+        coke_overdose = { "Mon cœur s'emballe... j'ai abusé.", "Oh là, oh là... ça cogne dans ma poitrine." },
+        coke_hooked = { "Merde... j'en veux déjà une autre.", "Une de plus, ça fera pas de mal... hein ?" },
+    },
+    de = {
+        coke_buzz = { "Ohh ja... ich bin unbesiegbar.", "Alter... das Zeug ist richtig gut." },
+        coke_buzzWeak = { "Hab kaum was gemerkt...", "Eine Line reicht nicht mehr." },
+        coke_relief = { "Jetzt geht's. Viel besser.", "Da ist es... wieder am Start." },
+        coke_crash = { "Ugh, das Runterkommen. Alles ist schwer.", "Der Kick ist weg. Fühl mich wie Müll." },
+        coke_craving = { "Jetzt 'ne Line, das wär's...", "Wo hab ich das Tütchen hingetan..." },
+        coke_withdrawal = { "Komm nicht mal hoch... brauch 'ne Line.", "Total am Ende. Ich brauch Koks." },
+        coke_overdose = { "Mein Herz rast... zu viel.", "Whoa, whoa... die Brust hämmert." },
+        coke_hooked = { "Verdammt... ich will schon die nächste.", "Eine mehr schadet doch nicht... oder?" },
+    },
+    it = {
+        coke_buzz = { "Ohh sì... mi sento invincibile.", "Cazzo... questa bamba è buona." },
+        coke_buzzWeak = { "Non l'ho quasi sentita...", "Una riga non basta più." },
+        coke_relief = { "Ora sì. Molto meglio.", "Eccola... ci siamo di nuovo." },
+        coke_crash = { "Uff, la botta sta finendo. È tutto pesante.", "È finita la botta. Mi sento uno schifo." },
+        coke_craving = { "Una riga adesso ci starebbe proprio...", "Dove ho messo la bustina..." },
+        coke_withdrawal = { "Non riesco nemmeno ad alzarmi... mi serve una riga.", "Sono a terra. Mi serve della bamba." },
+        coke_overdose = { "Il cuore va a mille... ho esagerato.", "Calma, calma... mi martella il petto." },
+        coke_hooked = { "Merda... ne voglio già un'altra.", "Una in più non fa male... no?" },
+    },
+    pl = {
+        coke_buzz = { "Ooo tak... jestem nie do zatrzymania.", "Kurde... dobry ten towar." },
+        coke_buzzWeak = { "Prawie nic nie czuję...", "Jedna kreska już nie wystarcza." },
+        coke_relief = { "No, teraz lepiej. Dużo lepiej.", "Jest... wracam do gry." },
+        coke_crash = { "Ugh, zjazd. Wszystko ciąży.", "Faza zeszła. Czuję się jak śmieć." },
+        coke_craving = { "Kreska by się teraz przydała...", "Gdzie jest ta torebka..." },
+        coke_withdrawal = { "Nie mogę się nawet ruszyć... potrzebuję kreski.", "Jadę na oparach. Potrzebuję koksu." },
+        coke_overdose = { "Serce wali jak szalone... za dużo.", "Spokojnie, spokojnie... klatka mi łomocze." },
+        coke_hooked = { "Cholera... już chcę następną.", "Jeszcze jedna nie zaszkodzi... nie?" },
+    },
+    ru = {
+        coke_buzz = { "Ооо да... меня не остановить.", "Чёрт... отличный порошок." },
+        coke_buzzWeak = { "Почти ничего не чувствую...", "Одной дорожки уже мало." },
+        coke_relief = { "Вот теперь лучше. Намного лучше.", "Вот оно... снова в деле." },
+        coke_crash = { "Ох, отходняк. Всё такое тяжёлое.", "Кайф прошёл. Чувствую себя как дерьмо." },
+        coke_craving = { "Сейчас бы дорожку...", "Где этот пакетик..." },
+        coke_withdrawal = { "Даже встать не могу... нужна дорожка.", "Сил ноль. Нужен кокс." },
+        coke_overdose = { "Сердце колотится как бешеное... перебор.", "Тише, тише... в груди всё стучит." },
+        coke_hooked = { "Чёрт... уже хочу ещё.", "Ещё одна не повредит... да?" },
+    },
+}
+for lang, lines in pairs(COCAINE) do
+    local t = M.texts[lang]
+    if t then
+        for k, v in pairs(lines) do t[k] = v end
+    end
+end
+
 -- In GTA VI, LOCALIZATION::GET_CURRENT_LANGUAGE returns a hash, not an index.
 -- Known hashes go here. The mod logs the hash it sees, so players of other
 -- languages can report theirs ("game language id <number>" in vise.log).

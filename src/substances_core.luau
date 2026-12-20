@@ -21,13 +21,17 @@ local function newSubstanceState()
         rush = 0,                 -- fresh nicotine "kick" (fast, drives the buzz)
         minSinceBuzzDose = 1e9,   -- minutes since the last product that gives a buzz
         doses = 0,                -- lifetime count
+        crash = 0,                -- comedown waiting for the high to end (substances with def.crash)
+        lastRoll = 0,             -- dependence gained by the last dose (random for some substances)
     }
 end
 
 -- data = the table returned by substances_data.luau
-function Core.new(data)
+-- rng = optional function returning 0..1 (random dependence rolls); math.random by default.
+function Core.new(data, rng)
     local self = {
         data = data,
+        rng = rng or math.random,
         subs = {},
         lungs = 0,
         minSinceSmoke = 1e9,
@@ -50,6 +54,7 @@ function Core.serialize(self)
             minSinceBuzzDose = s.minSinceBuzzDose,
             rush = s.rush,
             doses = s.doses,
+            crash = s.crash,
         }
     end
     return out
@@ -69,6 +74,7 @@ function Core.load(self, saved)
                 s.minSinceBuzzDose = tonumber(sv.minSinceBuzzDose) or 1e9
                 s.rush = tonumber(sv.rush) or 0
                 s.doses = tonumber(sv.doses) or 0
+                s.crash = tonumber(sv.crash) or 0
             end
         end
     end
@@ -103,6 +109,7 @@ function Core.clearBlood(self)
     for _, s in pairs(self.subs) do
         s.level = 0
         s.rush = 0
+        s.crash = 0
     end
 end
 
@@ -115,8 +122,26 @@ function Core.debugSet(self, subId, opts)
     if opts.tolerance then s.tolerance = clamp(opts.tolerance, 0, 100) end
     if opts.dependence then s.dependence = clamp(opts.dependence, 0, 100) end
     if opts.lungs then self.lungs = clamp(opts.lungs, 0, 100) end
+    s.crash = opts.crash or 0
     s.rush = opts.rush or 0
     s.minSinceBuzzDose = s.rush > 0 and 0 or 1e9
+end
+
+-- Dependence one dose adds. Fixed (dependenceGainPerDose) or, when the
+-- substance has dependenceRoll, a roll: { { chance, min, max }, ... }.
+function Core.rollDependence(self, subId)
+    local def = self.data.substances[subId]
+    local roll = def.dependenceRoll
+    if not roll then return def.dependenceGainPerDose end
+    local r = self.rng()
+    local acc = 0
+    for i, band in ipairs(roll) do
+        acc = acc + band[1]
+        if r < acc or i == #roll then
+            return band[2] + (band[3] - band[2]) * self.rng()
+        end
+    end
+    return 0
 end
 
 -- The player takes a product. Returns a small report for messages.
@@ -132,8 +157,13 @@ function Core.use(self, productId, amount)
     local eff = Core.effectiveness(self, subId)
     s.level = s.level + p.dose * k
     s.tolerance = clamp(s.tolerance + def.toleranceGainPerDose * (p.toleranceMult or 1) * k, 0, 100)
-    s.dependence = clamp(s.dependence + def.dependenceGainPerDose * (p.dependenceMult or 1) * k, 0, 100)
+    local gain = Core.rollDependence(self, subId) * (p.dependenceMult or 1) * k
+    s.lastRoll = gain
+    s.dependence = clamp(s.dependence + gain, 0, 100)
     s.doses = s.doses + k
+    if def.crash then
+        s.crash = s.crash + p.dose * k
+    end
 
     if p.buzz then
         s.minSinceBuzzDose = 0
@@ -147,6 +177,7 @@ function Core.use(self, productId, amount)
     local st = Core.status(self, subId)
     return {
         product = productId,
+        dependenceGain = gain,
         effectiveness = eff,
         overdose = st.stage == "overdose",
         stage = st.stage,
@@ -174,6 +205,11 @@ function Core.update(self, dtSec)
         -- The kick fades fast.
         s.rush = s.rush * (0.5 ^ (dtMin / def.rushHalfLifeMin))
         if s.rush < 0.01 then s.rush = 0 end
+        -- The comedown only starts to wear off once the high is over.
+        if def.crash and s.crash > 0 and s.rush <= Core.kickNeeded(self, id) then
+            s.crash = s.crash * (0.5 ^ (dtMin / def.crash.halfLifeMin))
+            if s.crash < 0.01 then s.crash = 0 end
+        end
     end
 
     -- Lungs recover slowly after a long time without smoking.
@@ -208,11 +244,20 @@ function Core.status(self, subId)
     local odLimit = def.overdoseAt + s.tolerance * def.overdoseTolBonus
     local overdose = clamp((s.level - odLimit) / def.overdoseRange, 0, 1)
 
+    -- Comedown: after the high, as strong as the binge was big.
+    local crash = 0
+    if def.crash and buzz <= 0.05 then
+        crash = clamp(s.crash / def.crash.fullAt, 0, 1)
+        if crash < 0.1 then crash = 0 end
+    end
+
     local stage = "normal"
     if overdose > 0 then
         stage = "overdose"
     elseif withdrawal > 0 then
         stage = "withdrawal"
+    elseif crash > 0 then
+        stage = "crash"
     elseif need > 0 then
         stage = "craving"
     elseif buzz > 0.05 then
@@ -225,10 +270,12 @@ function Core.status(self, subId)
         craving = craving,
         withdrawal = withdrawal,
         overdose = overdose,
+        crash = crash,
         level = s.level,
         threshold = threshold,
         tolerance = s.tolerance,
         dependence = s.dependence,
+        lastRoll = s.lastRoll,
         effectiveness = Core.effectiveness(self, subId),
         rush = s.rush,
         kickNeeded = kickNeeded,
@@ -251,6 +298,7 @@ function Core.modifiers(self)
         healthRechargeMult = 1,
         coughPerMin = 0,
         staminaDepletionMult = 1,
+        healthDrainPerSec = 0,
     }
 
     for id in pairs(self.subs) do
@@ -260,24 +308,32 @@ function Core.modifiers(self)
 
         local function apply(fx, t)
             if not fx or t <= 0 then return end
-            if fx.focusDrainMultStrong then
-                -- Buzz: a flat drain speed while it lasts, faster with more kick.
-                if t > 0.05 then
+            -- A buzz gives a flat multiplier while it lasts ("x" at a normal
+            -- high, "xStrong" when stacked); everything else scales with t.
+            local function mult(key)
+                local v = fx[key]
+                if not v then return 1 end
+                local strong = fx[key .. "Strong"]
+                if strong then
+                    if t <= 0.05 then return 1 end
                     local extra = clamp((t - 1) / 0.5, 0, 1)
-                    m.focusDrainMult = m.focusDrainMult
-                        * (fx.focusDrainMult + (fx.focusDrainMultStrong - fx.focusDrainMult) * extra)
+                    return v + (strong - v) * extra
                 end
-            elseif fx.focusDrainMult then
-                m.focusDrainMult = m.focusDrainMult * blend(fx.focusDrainMult, t)
+                return blend(v, math.min(t, 1))
             end
-            if fx.staminaRechargeMult then m.staminaRechargeMult = m.staminaRechargeMult * blend(fx.staminaRechargeMult, t) end
+            m.focusDrainMult = m.focusDrainMult * mult("focusDrainMult")
+            m.staminaRechargeMult = m.staminaRechargeMult * mult("staminaRechargeMult")
+            m.staminaDepletionMult = m.staminaDepletionMult * mult("staminaDepletionMult")
+            m.healthRechargeMult = m.healthRechargeMult * mult("healthRechargeMult")
             if fx.focusRegen == false and t >= 0.25 then m.focusRegen = false end
-            if fx.aimTremor then m.aimTremor = m.aimTremor + fx.aimTremor * t end
-            if fx.dizziness then m.dizziness = m.dizziness + fx.dizziness * t end
+            if fx.aimTremor then m.aimTremor = m.aimTremor + fx.aimTremor * math.min(t, 1) end
+            if fx.dizziness then m.dizziness = m.dizziness + fx.dizziness * math.min(t, 1) end
+            if fx.healthDrainPerSec then m.healthDrainPerSec = m.healthDrainPerSec + fx.healthDrainPerSec * math.min(t, 1) end
         end
 
         -- Buzz only counts when you are not in withdrawal (it is what pulls you out).
         apply(E.buzz, clamp(st.buzz, 0, 1.5) * (1 - st.withdrawal))
+        apply(E.crash, st.crash * (1 - st.withdrawal))
         apply(E.craving, st.craving * (1 - st.withdrawal))
         apply(E.withdrawal, st.withdrawal)
         apply(E.overdose, st.overdose)
@@ -288,11 +344,11 @@ function Core.modifiers(self)
         local t = (self.lungs - L.coughFrom) / (100 - L.coughFrom)
         m.coughPerMin = L.coughPerMinAtMax * t
         m.staminaRechargeMult = m.staminaRechargeMult * blend(L.staminaRechargeAtMax, t)
-        m.staminaDepletionMult = blend(L.staminaDepletionAtMax, t)
+        m.staminaDepletionMult = m.staminaDepletionMult * blend(L.staminaDepletionAtMax, t)
     end
     if self.lungs > L.healthFrom then
         local t = (self.lungs - L.healthFrom) / (100 - L.healthFrom)
-        m.healthRechargeMult = blend(L.healthRechargeAtMax, t)
+        m.healthRechargeMult = m.healthRechargeMult * blend(L.healthRechargeAtMax, t)
     end
 
     m.aimTremor = clamp(m.aimTremor, 0, 1)
@@ -300,6 +356,7 @@ function Core.modifiers(self)
     m.focusDrainMult = clamp(m.focusDrainMult, 0.2, 4)
     m.staminaRechargeMult = clamp(m.staminaRechargeMult, 0.5, 2)
     m.healthRechargeMult = clamp(m.healthRechargeMult, 0.2, 2)
+    m.staminaDepletionMult = clamp(m.staminaDepletionMult, 0.2, 4)
     return m
 end
 
