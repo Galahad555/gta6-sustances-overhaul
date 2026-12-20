@@ -193,6 +193,8 @@ local NAT = {
     ITEM_HASH = { "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY", "h->i32" },
     IN_ITEM_INTERACTION = { "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION", "h->b" },
     ITEM_ID = { "TASK::GET_ITEM_INTERACTION_ITEM_ID", "h,b->u32" },  -- the item in use, 0 = none
+    ITEM_PROP = { "TASK::_GET_ITEM_INTERACTION_PROP_ENTITY", "h,i32->h" }, -- the prop in hand (test log only)
+    STAMINA_MAX = { "PED::_GET_PED_MAX_STAMINA", "h->f32" },
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
     SHAKE = { "CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32->" },
@@ -1215,6 +1217,9 @@ local function testSample(ped, busy)
     local focus = nil
     if N("FOCUS_ENABLED", ped, FOCUS_SLOT) == true then focus = readFocus(ped) end
     local st = Core.status(sim, "nicotine")
+    local propModel = nil
+    local prop = N("ITEM_PROP", ped, 0)
+    if prop and prop ~= 0 and vise.native.handle_valid(prop) then propModel = N("ENTITY_MODEL", prop) end
     return {
         health = N("GET_ENTITY_HEALTH", ped),
         item = N("ITEM_HASH", ped),
@@ -1224,6 +1229,8 @@ local function testSample(ped, busy)
         busy = busy,
         focus = focus,
         stamina = N("STAMINA_GET", ped),
+        staminaMax = N("STAMINA_MAX", ped),
+        prop = propModel,
         drunk = N("DRUNK_LEVEL", ped),
         doses = sim.subs.nicotine.doses,
         cigs = G.cigarettes,

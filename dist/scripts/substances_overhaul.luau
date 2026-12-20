@@ -854,8 +854,8 @@ M.STEPS = {
 
 -- Which sample fields are logged, and the smallest change worth a line.
 local FIELDS = {
-    { "health", 1 }, { "item", 0 }, { "itemId", 0 }, { "using", 0 }, { "vehicle", 0 },
-    { "busy", 0 }, { "focus", 0.25 }, { "stamina", 0.05 }, { "drunk", 0.05 },
+    { "health", 1 }, { "item", 0 }, { "itemId", 0 }, { "prop", 0 }, { "using", 0 }, { "vehicle", 0 },
+    { "busy", 0 }, { "focus", 0.25 }, { "stamina", 0.05 }, { "staminaMax", 0.05 }, { "drunk", 0.05 },
     { "doses", 0.01 }, { "cigs", 0 }, { "stage", 0 },
 }
 
@@ -936,10 +936,10 @@ function M:closeStep(sample, nowMs)
         return string.format("%+.2f", b - a)
     end
     self:log(string.format("<<< END step %d %s (%.1f s): health drops %d (total -%d), net health %s, items [%s], "
-        .. "focus %s (min %s max %s), stamina %s, drunk %s, cigarettes counted by the mod %s, cigarettes finished %s, "
+        .. "focus %s (min %s max %s), stamina %s (max %s), drunk %s, cigarettes counted by the mod %s, cigarettes finished %s, "
         .. "paused %.1f s | %s",
         self.step, s.id, secs, o.drops, o.dropSum, delta("health"), table.concat(items, ", "),
-        delta("focus"), fmt(o.focusMin), fmt(o.focusMax), delta("stamina"), delta("drunk"),
+        delta("focus"), fmt(o.focusMin), fmt(o.focusMax), delta("stamina"), delta("staminaMax"), delta("drunk"),
         delta("doses"), delta("cigs"), o.busyMs / 1000, snapshot(sample)))
     self.open = nil
     self.done = self.done + 1
@@ -976,7 +976,7 @@ function M:update(input, panelOpen, nowMs, sampler)
     local prev = self.last or sample
     for _, f in ipairs(FIELDS) do
         local name, eps = f[1], f[2]
-        if changed(prev[name], sample[name], eps) and (o or name == "item" or name == "itemId" or name == "using") then
+        if changed(prev[name], sample[name], eps) and (o or name == "item" or name == "itemId" or name == "prop" or name == "using") then
             local extra = ""
             if name == "health" and type(prev.health) == "number" and type(sample.health) == "number" then
                 local d = sample.health - prev.health
@@ -993,6 +993,7 @@ function M:update(input, panelOpen, nowMs, sampler)
     if o then
         if sample.item ~= nil and sample.item ~= 0 then o.items["item " .. fmt(sample.item)] = true end
         if sample.itemId ~= nil and sample.itemId ~= 0 then o.items["id " .. fmt(sample.itemId)] = true end
+        if sample.prop ~= nil and sample.prop ~= 0 then o.items["prop " .. fmt(sample.prop)] = true end
         if type(sample.focus) == "number" then
             o.focusMin = math.min(o.focusMin or sample.focus, sample.focus)
             o.focusMax = math.max(o.focusMax or sample.focus, sample.focus)
@@ -1078,6 +1079,8 @@ local NAT = {
     ITEM_HASH = { "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY", "h->i32" },
     IN_ITEM_INTERACTION = { "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION", "h->b" },
     ITEM_ID = { "TASK::GET_ITEM_INTERACTION_ITEM_ID", "h,b->u32" },  -- the item in use, 0 = none
+    ITEM_PROP = { "TASK::_GET_ITEM_INTERACTION_PROP_ENTITY", "h,i32->h" }, -- the prop in hand (test log only)
+    STAMINA_MAX = { "PED::_GET_PED_MAX_STAMINA", "h->f32" },
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
     SHAKE = { "CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32->" },
@@ -2100,6 +2103,9 @@ local function testSample(ped, busy)
     local focus = nil
     if N("FOCUS_ENABLED", ped, FOCUS_SLOT) == true then focus = readFocus(ped) end
     local st = Core.status(sim, "nicotine")
+    local propModel = nil
+    local prop = N("ITEM_PROP", ped, 0)
+    if prop and prop ~= 0 and vise.native.handle_valid(prop) then propModel = N("ENTITY_MODEL", prop) end
     return {
         health = N("GET_ENTITY_HEALTH", ped),
         item = N("ITEM_HASH", ped),
@@ -2109,6 +2115,8 @@ local function testSample(ped, busy)
         busy = busy,
         focus = focus,
         stamina = N("STAMINA_GET", ped),
+        staminaMax = N("STAMINA_MAX", ped),
+        prop = propModel,
         drunk = N("DRUNK_LEVEL", ped),
         doses = sim.subs.nicotine.doses,
         cigs = G.cigarettes,

@@ -89,7 +89,7 @@ A tool to learn how the game shows each item (cigarette, joint, vape, cocaine) b
 | numpad `-` | Step running: something got in the way (a phone call, a fight), throw it away and redo it. Step not started: you don't have that item, skip it |
 | numpad `/` (panel open) | Stop the session, or hide the "test done" banner |
 
-The marks work with the panel closed. While a step is running, every change in what the game reports goes to `vise.log` on lines starting with `TEST`, with the seconds since the step started: health, the item in use (hash and id), the item-use signal, vehicle, cutscene or black screen, Focus, stamina, drunk level, and what the mod counted. Each step ends with a `TEST <<< END` summary line. Outside a step only changes of the item in use are logged. The mod keeps working as usual during the test, so what you smoke counts for your character.
+The marks work with the panel closed. While a step is running, every change in what the game reports goes to `vise.log` on lines starting with `TEST`, with the seconds since the step started: health, the item in use (hash, id and the model of the prop in hand), the item-use signal, vehicle, cutscene or black screen, Focus, stamina and max stamina, drunk level, and what the mod counted. Each step ends with a `TEST <<< END` summary line. Outside a step only changes of the item in use are logged. The mod keeps working as usual during the test, so what you smoke counts for your character.
 
 The steps and keys are in `src/substances_testmode.luau` and `CONFIG` (`testModeKey`, `testMarkKey`, `testRedoKey`).
 

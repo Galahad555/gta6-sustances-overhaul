@@ -37,8 +37,8 @@ M.STEPS = {
 
 -- Which sample fields are logged, and the smallest change worth a line.
 local FIELDS = {
-    { "health", 1 }, { "item", 0 }, { "itemId", 0 }, { "using", 0 }, { "vehicle", 0 },
-    { "busy", 0 }, { "focus", 0.25 }, { "stamina", 0.05 }, { "drunk", 0.05 },
+    { "health", 1 }, { "item", 0 }, { "itemId", 0 }, { "prop", 0 }, { "using", 0 }, { "vehicle", 0 },
+    { "busy", 0 }, { "focus", 0.25 }, { "stamina", 0.05 }, { "staminaMax", 0.05 }, { "drunk", 0.05 },
     { "doses", 0.01 }, { "cigs", 0 }, { "stage", 0 },
 }
 
@@ -119,10 +119,10 @@ function M:closeStep(sample, nowMs)
         return string.format("%+.2f", b - a)
     end
     self:log(string.format("<<< END step %d %s (%.1f s): health drops %d (total -%d), net health %s, items [%s], "
-        .. "focus %s (min %s max %s), stamina %s, drunk %s, cigarettes counted by the mod %s, cigarettes finished %s, "
+        .. "focus %s (min %s max %s), stamina %s (max %s), drunk %s, cigarettes counted by the mod %s, cigarettes finished %s, "
         .. "paused %.1f s | %s",
         self.step, s.id, secs, o.drops, o.dropSum, delta("health"), table.concat(items, ", "),
-        delta("focus"), fmt(o.focusMin), fmt(o.focusMax), delta("stamina"), delta("drunk"),
+        delta("focus"), fmt(o.focusMin), fmt(o.focusMax), delta("stamina"), delta("staminaMax"), delta("drunk"),
         delta("doses"), delta("cigs"), o.busyMs / 1000, snapshot(sample)))
     self.open = nil
     self.done = self.done + 1
@@ -159,7 +159,7 @@ function M:update(input, panelOpen, nowMs, sampler)
     local prev = self.last or sample
     for _, f in ipairs(FIELDS) do
         local name, eps = f[1], f[2]
-        if changed(prev[name], sample[name], eps) and (o or name == "item" or name == "itemId" or name == "using") then
+        if changed(prev[name], sample[name], eps) and (o or name == "item" or name == "itemId" or name == "prop" or name == "using") then
             local extra = ""
             if name == "health" and type(prev.health) == "number" and type(sample.health) == "number" then
                 local d = sample.health - prev.health
@@ -176,6 +176,7 @@ function M:update(input, panelOpen, nowMs, sampler)
     if o then
         if sample.item ~= nil and sample.item ~= 0 then o.items["item " .. fmt(sample.item)] = true end
         if sample.itemId ~= nil and sample.itemId ~= 0 then o.items["id " .. fmt(sample.itemId)] = true end
+        if sample.prop ~= nil and sample.prop ~= 0 then o.items["prop " .. fmt(sample.prop)] = true end
         if type(sample.focus) == "number" then
             o.focusMin = math.min(o.focusMin or sample.focus, sample.focus)
             o.focusMax = math.max(o.focusMax or sample.focus, sample.focus)
