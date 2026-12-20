@@ -27,6 +27,7 @@ class Game:
         self.aiming = False
         self.calls = []
         self.model = None
+        self.using_item = None
         self.coords = (0.0, 0.0, 0.0)
         self.cutscene = False
         self.clock = [12, 0]
@@ -81,6 +82,8 @@ class Game:
             return self.drunk > 0
         if name == "LOCALIZATION::GET_CURRENT_LANGUAGE":
             return self.language
+        if name == "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION":
+            return self.using_item
         if name == "ENTITY::GET_ENTITY_MODEL":
             return self.model
         if name == "ENTITY::GET_ENTITY_COORDS":
@@ -726,7 +729,54 @@ def main():
     check(1 <= flashes <= 3 and frames <= flashes * 8, f"craving: short red flash about every 90 s ({flashes} flashes, {frames} frames)")
     check(not any("Nicotin" in t for t in labels), "no 'Nicotine: ...' label on screen")
 
-    errors = [s for s in gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
+    # False alarms: bumps while driving (small hits) and a Focus gain must not count as a cigarette.
+    gd = Game()
+    Ld, ticksd, _, _ = make_runtime(gd)
+    for _ in range(20):
+        step(gd, ticksd)
+    hp0 = gd.health
+    gd.health -= 3
+    for _ in range(30):
+        step(gd, ticksd)
+    gd.health -= 2
+    for _ in range(10):
+        step(gd, ticksd)
+    gd.focus += 5
+    for _ in range(200):
+        step(gd, ticksd)
+    for _ in range(6):   # one small hit every 20 s
+        gd.health -= 3
+        for _ in range(200):
+            step(gd, ticksd)
+    check(not any("cigarette finished" in s or "smoking confirmed" in s for s in gd.logs),
+          "two bumps in the car and a Focus gain are not a cigarette")
+    check(gd.health == hp0 - 23, f"real damage is not given back ({hp0 - gd.health} lost)")
+    check(any("not a cigarette" in s for s in gd.logs), "logs the false alarm")
+
+    # Once the game is seen reporting item use on every puff, drops without it are ignored.
+    gi = Game()
+    gi.using_item = True
+    Li, ticksi, _, sti = make_runtime(gi)
+    for _ in range(20):
+        step(gi, ticksi)
+    for _ in range(9):
+        gi.health -= 3
+        for _ in range(8):
+            step(gi, ticksi)
+    gi.focus += 5
+    for _ in range(5):
+        step(gi, ticksi)
+    check(sti.get("itemInteractionWorks") == "1", "learns that the game reports item use while smoking")
+    gi.using_item = False
+    n_before = sum("smoking confirmed" in s for s in gi.logs)
+    for _ in range(9):
+        gi.health -= 3
+        for _ in range(8):
+            step(gi, ticksi)
+    check(sum("smoking confirmed" in s for s in gi.logs) == n_before and any("not using an item" in s for s in gi.logs),
+          "then ignores health drops without item use")
+
+    errors = [s for s in gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")

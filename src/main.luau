@@ -36,7 +36,6 @@ local CONFIG = {
     -- "auto" follows the game's language. Or force one: "en", "es", "pt",
     -- "fr", "de", "it", "pl", "ru".
     language = "auto",
-    showHud = false,         -- small "Nicotine: ..." status label on the right (off: the bar says it all)
     showDebugAtStart = false,
     messages = true,         -- character thoughts on screen
     messageStyle = "subtitle", -- "subtitle" (bottom centre) or "notice" (the game's side notices)
@@ -61,6 +60,12 @@ local CONFIG = {
     puffDropMax = 4,
     detectFocusRise = 0.5,   -- the game raises Focus when you finish the cigarette
     cigaretteIdleMs = 120000, -- no puff for 2 min = you put it out
+    -- Against false alarms (a bump in the car, a fall): health drops only
+    -- count once 3 of them come in a row like puffs do. Until then nothing
+    -- is applied and no health is given back.
+    puffsToConfirm = 3,
+    puffConfirmGapMs = 15000, -- longest gap between puffs before they are confirmed
+    puffMinGapMs = 400,       -- puffs are never closer than this
     -- Item ids (from "item" in the puff lines of vise.log) that are NOT
     -- cigarettes, e.g. joints. Their puffs are ignored.
     ignoreItems = {},
@@ -145,7 +150,7 @@ local Core = require("substances_core")
 local Lang = require("substances_lang")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.6.1"
+local VERSION = "1.6.2"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -321,6 +326,7 @@ local G = {
     soundProbe = nil,       -- running sound probe
     subtitle = nil,
     dead = false,
+    interWorks = vise.storage.get("itemInteractionWorks") == "1",
     char = nil,             -- "jason" | "lucia" | "player" (whose body sim is)
     paused = false,         -- cutscene / black screen / switch
     lastClock = nil,        -- game clock in minutes of the day
@@ -530,6 +536,18 @@ end
 -- cigarette: its nicotine, kick, tolerance, dependence and lung damage count
 -- right away, and most of its health comes back. The game raises Focus when
 -- you finish the whole cigarette: that is when we say something.
+local function applyPuffs(ped, n, drops)
+    Core.use(sim, "cigarette", n / CONFIG.puffsPerCigarette)
+    G.tLastSmoke = G.nowMs
+    -- give back most of the health, carrying the fractions over
+    G.refundDebt = G.refundDebt + drops * CONFIG.vanillaHealthRefund
+    local give = math.floor(G.refundDebt)
+    if give > 0 then
+        G.refundDebt = G.refundDebt - give
+        giveHealth(ped, give)
+    end
+end
+
 local function onPuff(ped, drop)
     local item = N("ITEM_HASH", ped)
     local inter = N("IN_ITEM_INTERACTION", ped)
@@ -540,23 +558,39 @@ local function onPuff(ped, drop)
             return
         end
     end
+    -- Once we have seen that the game reports "using an item" during every
+    -- puff of a real cigarette, a drop without it is not a puff.
+    if G.interWorks and inter ~= true then
+        log(string.format("health -%d ignored: not using an item", drop))
+        return
+    end
     local before = Core.status(sim, "nicotine")
     local S = G.session
+    if S and G.nowMs - S.lastPuff < CONFIG.puffMinGapMs then
+        log(string.format("health -%d ignored: too soon after the last one", drop))
+        return
+    end
     if not S then
         S = { start = G.nowMs, puffs = 0, lastPuff = G.nowMs, startStage = before.stage,
-            effectiveness = before.effectiveness }
+            effectiveness = before.effectiveness, confirmed = false, pendingDrops = 0,
+            allInter = true }
         G.session = S
     end
     S.puffs = S.puffs + 1
     S.lastPuff = G.nowMs
-    Core.use(sim, "cigarette", 1 / CONFIG.puffsPerCigarette)
-    G.tLastSmoke = G.nowMs
-    -- give back most of the health, carrying the fractions over
-    G.refundDebt = G.refundDebt + drop * CONFIG.vanillaHealthRefund
-    local give = math.floor(G.refundDebt)
-    if give > 0 then
-        G.refundDebt = G.refundDebt - give
-        giveHealth(ped, give)
+    if inter ~= true then S.allInter = false end
+    if not S.confirmed then
+        S.pendingDrops = S.pendingDrops + drop
+        if S.puffs < CONFIG.puffsToConfirm then
+            log(string.format("possible puff %d (-%d health), waiting for more, item %s, using item %s",
+                S.puffs, drop, tostring(item), tostring(inter)))
+            return
+        end
+        S.confirmed = true
+        applyPuffs(ped, S.puffs, S.pendingDrops)
+        log(string.format("smoking confirmed after %d puffs", S.puffs))
+    else
+        applyPuffs(ped, 1, drop)
     end
     local st = Core.status(sim, "nicotine")
     log(string.format("puff %d (-%d health): nicotine %.0f, kick %.0f (needs %.0f), stage %s, item %s, using item %s",
@@ -565,6 +599,11 @@ end
 
 local function finishCigarette(S, how)
     G.session = nil
+    if S.allInter and not G.interWorks then
+        G.interWorks = true
+        vise.storage.set("itemInteractionWorks", "1")
+        log("the game reports item use during puffs: other health drops will be ignored from now on")
+    end
     G.cigarettes = G.cigarettes + 1
     log(string.format("cigarette finished (%s): %d puffs", how, S.puffs))
     smokeMessage(S.startStage, S.effectiveness)
@@ -580,6 +619,13 @@ local function trackPuffs(ped, health)
     end
     local S = G.session
     if not S then return end
+    if not S.confirmed then
+        if G.nowMs - S.lastPuff >= CONFIG.puffConfirmGapMs then
+            log(string.format("not a cigarette: %d health drop(s) on their own, nothing counted", S.puffs))
+            G.session = nil
+        end
+        return
+    end
     if G.tFocusRise > S.lastPuff and S.puffs >= 2 then
         finishCigarette(S, "game")
     elseif S.puffs >= CONFIG.puffsPerCigarette and G.nowMs - S.lastPuff >= 8000 then
@@ -1410,7 +1456,6 @@ local function tick(dtHost)
     -- ---- snapshot for the HUD (render thread cannot call natives) ----
     G.hud = {
         stage = st.stage,
-        label = tr("hud_" .. st.stage),
         st = st,
         m = m,
         lungs = sim.lungs,
@@ -1604,11 +1649,6 @@ if vise.ui and vise.ui.on_hud then
                 elseif kind == "dim" then r, g, b = 0.7, 0.7, 0.7 end
                 vise.ui.draw_text(x, y + (i - 1) * 18, text, r, g, b, 0.95)
             end
-        elseif CONFIG.showHud and (h.stage ~= "normal" or h.st.dependence >= 10) then
-            local x, y = w - 260, hgt * 0.30
-            local c = STAGE_COLOR[h.stage] or STAGE_COLOR.normal
-            vise.ui.draw_rect(x - 8, y - 4, 250, 26, 0, 0, 0, 0.45, 6)
-            vise.ui.draw_text(x, y, h.label, c[1], c[2], c[3], 1)
         end
         if fade > 0 then vise.ui.draw_rect(0, 0, w, hgt, 0, 0, 0, fade) end
         drawSubtitle(h.subtitle, w, hgt)

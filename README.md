@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 1.6.1 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 1.6.2 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
 
 ## Why
 
@@ -23,17 +23,17 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 - **Cutscenes:** in cutscenes, black screens and character switches the mod touches nothing and shows nothing. Your body keeps going.
 - **Sleeping and time skips:** when the game clock jumps an hour or more, each hour counts as 15 minutes for your body (`sleepMinutesPerHour`): nicotine clears, cravings grow, lungs heal.
 - **Messages:** your character's thoughts show as subtitles at the bottom (`messageStyle` in `CONFIG`).
-- **Nicotine bar:** a thin amber bar shows how much buzz you have left. It fills while you smoke, drains during the buzz and disappears at zero. It always sits under the game's health, Focus and stamina bars that are on screen, following the dynamic HUD (bars that just changed, Focus while aiming, all of them for 13 s when you press down or while the item wheel is open). When you crave a smoke the empty bar gives one short, soft red flash every 90 s; in withdrawal it flashes longer, every 20–60 s (more often the worse it is). There is no status text on screen (`showHud` in `CONFIG` brings the old label back). Set `hudMode` in `CONFIG` to match your HUD setting (`dynamic`, `always`, `never`); position, size and colour are there too.
+- **Nicotine bar:** a thin amber bar shows how much buzz you have left. It fills while you smoke, drains during the buzz and disappears at zero. It always sits under the game's health, Focus and stamina bars that are on screen, following the dynamic HUD (bars that just changed, Focus while aiming, all of them for 13 s when you press down or while the item wheel is open). When you crave a smoke the empty bar gives one short, soft red flash every 90 s; in withdrawal it flashes longer, every 20–60 s (more often the worse it is). There is no status text on screen. Set `hudMode` in `CONFIG` to match your HUD setting (`dynamic`, `always`, `never`); position, size and colour are there too.
 - The game's immediate health loss is cut to 15%. The real cost is the long-term damage.
 
-You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 health in the base game; the mod counts every puff as 1/9 of a cigarette (nicotine, kick, tolerance, dependence, lungs) and gives most of its health back right away. Two puffs and put it out still count as two puffs. The cigarette counts as finished when the game raises your Focus at the end. Other damage is not refunded (a hit of exactly 2–4 health can be taken for a puff). The health cost shown in the inventory is still the game's own number.
+You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 health in the base game; the mod counts every puff as 1/9 of a cigarette (nicotine, kick, tolerance, dependence, lungs) and gives most of its health back right away. To avoid false alarms (a bump in the car, a fall), small health drops only count once three of them come in a row like puffs; until then nothing is applied or given back. Once the mod sees that the game reports "using an item" during every puff of a cigarette, it ignores any drop without it. The cigarette counts as finished when the game raises your Focus at the end. Other damage is not refunded (a hit of exactly 2–4 health can be taken for a puff). The health cost shown in the inventory is still the game's own number.
 
 ## Install
 
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.6.1 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.6.2 loaded`.
 
 ## Keys
 
