@@ -43,6 +43,10 @@ class Game:
         self.keys_pressed = set()
         self.keys_down = set()
         self.timers = []            # vise.timer.after callbacks: (due, f)
+        self.save_gen = 0           # story saves (vise.gameui.save_get / save_set)
+        self.save_loaded = None     # our blob in the save that was loaded
+        self.save_current = None    # what the next game save would write
+        self.save_calls = 0
 
     def native(self, name, sig, *args):
         self.calls.append((name, args))
@@ -131,7 +135,7 @@ class Game:
         return sum(1 for n, _ in self.calls if n == name)
 
 
-def make_runtime(game, storage=None, release=False):
+def make_runtime(game, storage=None, release=False, story_saves=False):
     """release=False lets the "test" keys work with the debug panel closed
     (as most checks below press HOME / PAGEUP / INSERT on their own)."""
     L = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -170,6 +174,20 @@ def make_runtime(game, storage=None, release=False):
     tm = L.eval("{}")
     tm.after = lambda ms, f: game.timers.append((game.timer + ms, f)) or 1
     vise.timer = tm
+    if story_saves:
+        gu = L.eval("{}")
+
+        def save_get(name):
+            game.save_calls += 1
+            return game.save_gen, game.save_loaded
+        def save_set(name, gen, payload):
+            if gen != game.save_gen:
+                return False, "not_found"
+            game.save_current = payload
+            return True
+        gu.save_get = save_get
+        gu.save_set = save_set
+        vise.gameui = gu
     ui = L.eval("{}")
     ui.on_hud = lambda f: huds.append(f)
     ui.viewport_size = lambda: (1920, 1080)
@@ -1014,6 +1032,7 @@ def main():
 
     coke_logs = test_cocaine()
     coke_logs += test_v19()
+    coke_logs += test_story_saves()
 
     errors = [s for s in gt.logs + coke_logs + gs.logs + gj.logs + gg.logs + gp.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
@@ -1312,6 +1331,74 @@ def test_v19():
     check(not any("$" in str(t[2]) for t in texts), "nothing left to treat: no offer")
     all_logs += g6.logs
     return all_logs
+
+
+def nic_doses(payload, key="player"):
+    """Cigarettes in a body of our story-save blob (nicotine is the 2nd group, doses the 6th field)."""
+    for part in (payload or "").split(";")[1:]:
+        k, _, rest = part.partition("=")
+        if k == key:
+            return float(rest.split("|")[2].split(",")[5])
+    return None
+
+
+def test_story_saves():
+    print("-- progress per story save --")
+    g = Game()
+    L, ticks, _, storage = make_runtime(g, story_saves=True)
+    for _ in range(5):
+        step(g, ticks)
+    check(any("progress loaded from the save" in s or "no Substances Overhaul data" in s for s in g.logs),
+          "reads the story save it starts in")
+    for _ in range(4):
+        press(g, ticks, "HOME")
+        for _ in range(30):
+            step(g, ticks)
+    for _ in range(160):
+        step(g, ticks)
+    save_a = g.save_current
+    check(nic_doses(save_a) == 4, f"the progress goes into the story save (4 cigarettes: {nic_doses(save_a)})")
+    check("state_player" not in storage, "and not into the file shared by every save")
+    check(save_a is not None and len(save_a) < 4096, f"it fits in the save ({len(save_a or '')} bytes)")
+
+    # Load a save the mod has never seen: clean body. The clock jump is not sleep.
+    g.save_gen += 1
+    g.save_loaded = None
+    g.save_current = None
+    g.clock = [21, 30]
+    for _ in range(5):
+        step(g, ticks)
+    check(any("no Substances Overhaul data in this save" in s for s in g.logs), "another save without our data...")
+    for _ in range(160):
+        step(g, ticks)
+    check(nic_doses(g.save_current) == 0, f"...starts with a clean body ({nic_doses(g.save_current)} cigarettes)")
+    check(not any("time skip" in s for s in g.logs), "loading a save is not counted as sleeping")
+    press(g, ticks, "HOME")
+    for _ in range(160):
+        step(g, ticks)
+    save_b = g.save_current
+    check(nic_doses(save_b) == 1, f"smoking in save B counts only there ({nic_doses(save_b)})")
+
+    # Back to save A: its 4 cigarettes, not B's.
+    g.save_gen += 1
+    g.save_loaded = save_a
+    g.save_current = save_a
+    for _ in range(160):
+        step(g, ticks)
+    check(any("progress loaded from the save (1 character(s))" in s for s in g.logs), "loading save A again reads its data")
+    check(nic_doses(g.save_current) == 4, f"save A has its own progress back ({nic_doses(g.save_current)})")
+
+    # A write for an old load is refused, the loaded save wins.
+    check(not any("error" in s.lower() for s in g.logs), "no errors with story saves")
+
+    # Without the VISE feature: one progress for every save, as before.
+    g2 = Game()
+    L2, ticks2, _, storage2 = make_runtime(g2)
+    for _ in range(200):
+        step(g2, ticks2)
+    check(any("progress: one for every save" in s for s in g2.logs), "no story-save support: falls back to one progress")
+    check("state_player" in storage2, "and keeps it in scripts/.data")
+    return g.logs + g2.logs
 
 
 if __name__ == "__main__":

@@ -196,6 +196,10 @@ local CONFIG = {
     detoxLeavesBelow = 3,        -- dependence ends this far under where craving starts: one slip and it's back
     detoxToleranceKeep = 0.3,    -- tolerance left after detox (careful: the old dose hits much harder)
     introMessage = true,         -- one short line the very first time the mod runs
+    -- Progress lives inside each story save (VISE 0.5.0+, Windows): a save
+    -- where you never smoked has a clean body. Without that VISE feature it
+    -- falls back to one progress for every save (scripts/.data). false = always that.
+    perSaveProgress = true,
     checkupGamePrompt = true,    -- use the game's own "press Y" prompt when it can
     checkupHoldKey = "F",        -- otherwise: hold this key (or pad button) near the hospital
     checkupHoldPad = "Y",
@@ -214,9 +218,11 @@ local Data = require("substances_data")
 local Core = require("substances_core")
 local Lang = require("substances_lang")
 local TestMode = require("substances_testmode")
+local SaveFmt = require("substances_save")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.9.0"
+local SAVE_NAME = "Substances Overhaul"   -- our blob in the game's story saves
+local VERSION = "1.9.1"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -437,6 +443,9 @@ local G = {
     prompt = nil,           -- the game's own prompt { id, hospital, text }
     promptBroken = false,   -- the game prompt is not available: use our own
     fade = 0,               -- our black screen 0..1 (read by the HUD)
+    saveMode = nil,         -- "save" (inside the story save) | "storage" (one for all) | nil = not known yet
+    saveGen = nil,          -- the story save load we are on (VISE generation)
+    bodies = {},            -- "save" mode: every character's body in this save
 }
 
 -- ------------------------------------------------------------ ITEM KINDS ----
@@ -517,9 +526,30 @@ local function modelKey(model)
     return "player"
 end
 
+-- Where bodies are kept: inside the story save the player loaded, or (no
+-- VISE support) in scripts/.data, one for every save.
+local function fetchBody(key)
+    if G.saveMode == "save" then return G.bodies[key] end
+    return vise.storage.get("state_" .. key)
+end
+
+local function writeSave()
+    local text = SaveFmt.encode(G.bodies)
+    local ok, done, why = pcall(vise.gameui.save_set, SAVE_NAME, G.saveGen, text)
+    if not ok or done ~= true then
+        logOnce("saveset:" .. tostring(G.saveGen) .. tostring(why or done),
+            "could not write the progress into the story save (" .. tostring(why or done) .. "), keeping it for later")
+    end
+end
+
 local function saveCharacter()
     if not G.char or G.autotest then return end
-    vise.storage.set("state_" .. G.char, Core.serialize(sim))
+    if G.saveMode == "save" then
+        G.bodies[G.char] = Core.serialize(sim)
+        writeSave()
+    else
+        vise.storage.set("state_" .. G.char, Core.serialize(sim))
+    end
 end
 
 local function freshCharacter(key)
@@ -531,13 +561,13 @@ local function freshCharacter(key)
 end
 
 local function loadCharacter(key)
-    local saved = vise.storage.get("state_" .. key)
+    local saved = fetchBody(key)
     if saved then
         sim = Core.new(Data)
         Core.load(sim, saved)
         log("character " .. key .. ": progress loaded")
     else
-        local legacy = vise.storage.get("state")
+        local legacy = G.saveMode ~= "save" and vise.storage.get("state")
         if legacy and not vise.storage.get("state_migrated") then
             -- Before v1.6 there was one body for everybody: it goes to whoever plays first.
             sim = Core.new(Data)
@@ -556,6 +586,62 @@ local function loadCharacter(key)
     G.bars = {}
     G.lastSmoke = nil
     saveCharacter()
+end
+
+-- Which story save are we in? Called every tick before anything else. When
+-- the player loads another save, every body comes from that save (or starts
+-- clean if the save has none of ours).
+local function pollStorySave()
+    if G.saveMode == "storage" then return end
+    local api = vise.gameui
+    if not CONFIG.perSaveProgress or not (api and api.save_get and api.save_set) then
+        G.saveMode = "storage"
+        log("progress: one for every save (" .. (CONFIG.perSaveProgress and "this VISE cannot write into story saves"
+            or "perSaveProgress = false") .. ")")
+        return
+    end
+    local ok, gen, payload, why = pcall(api.save_get, SAVE_NAME)
+    if not ok or type(gen) ~= "number" then
+        G.saveMode = "storage"
+        log("progress: one for every save (story saves not available: " .. tostring(ok and payload or gen) .. ")")
+        return
+    end
+    if gen == G.saveGen then return end
+    local first = G.saveGen == nil
+    G.saveGen = gen
+    if why == "not_read" then
+        -- VISE could not read this save: keep the bodies we have, the save keeps its own.
+        log("story save " .. gen .. ": could not read our data, keeping the current progress")
+        if first then G.saveMode = "save" end
+        return
+    end
+    G.saveMode = "save"
+    local bodies = payload and SaveFmt.decode(payload) or nil
+    G.bodies = bodies or {}
+    local n = 0
+    for _ in pairs(G.bodies) do n = n + 1 end
+    if bodies then
+        log("story save " .. gen .. ": progress loaded from the save (" .. n .. " character(s))")
+    else
+        log("story save " .. gen .. ": no Substances Overhaul data in this save, clean bodies"
+            .. (payload and " (unknown data ignored)" or ""))
+    end
+    if G.autotest then
+        G.autotest = nil   -- the loaded save wins over whatever the test had saved
+        log("AUTOTEST stopped: a story save was loaded")
+    end
+    -- A load is not a night's sleep, and nothing from the old save carries over.
+    G.lastClock = nil
+    G.session, G.lastSmoke = nil, nil
+    G.use, G.item = nil, nil
+    G.refundDebt, G.drainDebt = 0, 0
+    G.sayQueue, G.sayLater = {}, nil
+    if G.char then
+        local key = G.char
+        G.char = nil
+        loadCharacter(key)
+        G.cokeStage = Core.status(sim, "cocaine").stage
+    end
 end
 
 -- ------------------------------------------------------------- MESSAGES ----
@@ -1966,6 +2052,7 @@ end
 local function tick(dtHost)
     if not vise.native.available() then return end
 
+    pollStorySave()
     local ped = N("PLAYER_PED_ID")
     if not ped or not vise.native.handle_valid(ped) then return end
     resolveLanguage()

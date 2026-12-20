@@ -19,6 +19,7 @@ No keys are needed to play. The keys further down are for testing and tuning onl
 - **Medical check-up:** the hospital now treats the lungs and the heart, and gets you off any habit (detox).
 - **Test keys** (`HOME`, `PAGEUP`, `INSERT`, `DELETE` + `HOME`) only work with the debug panel open, so nobody gets a free smoke or loses their progress by accident.
 - **First-run line:** the first time the mod runs, your character says in one line what it does.
+- **1.9.1: progress per save.** Each story save keeps its own bodies (see [Save data](#save-data)).
 
 ## Why
 
@@ -112,7 +113,7 @@ Money comes out of your wallet when VISE can do it (game 1.0.2.1); otherwise the
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.9.0 loaded`. The first time, your character says in one line that the mod is on.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.9.1 loaded`. The first time, your character says in one line that the mod is on.
 
 ## Keys
 
@@ -184,7 +185,13 @@ The steps and keys are in `src/substances_testmode.luau` and `CONFIG` (`testMode
 
 ## Save data
 
-Progress (nicotine, THC, cocaine, tolerance, dependence, lungs, heart) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
+Progress (nicotine, THC, cocaine, tolerance, dependence, lungs, heart) is kept **inside each story save**, per character. Every time the game saves (autosaves too), Jason's and Lucia's bodies go into that save; load another save and you get the bodies from that one. A save where you never smoked has a clean body, and a save made before the mod (or before v1.9.1) starts clean too.
+
+This uses VISE's story-save data (`vise.gameui.save_get` / `save_set`, VISE 0.5.0 or newer, Windows), about 100–300 bytes per save. Without it (Linux, an older VISE, or `perSaveProgress = false` in `CONFIG`), progress is kept in `scripts/.data/substances_overhaul.json` as before, one for every save; `vise.log` says which one is used (`progress: ...`).
+
+What the mod learns about the game (which item ids are joints or cocaine, the language you picked, the first-run line) stays in `scripts/.data` for every save.
+
+Loading a save is not taken as sleeping: the clock jump of a load does not move your body on.
 
 ## Development
 

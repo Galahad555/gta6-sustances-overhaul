@@ -197,6 +197,10 @@ local CONFIG = {
     detoxLeavesBelow = 3,        -- dependence ends this far under where craving starts: one slip and it's back
     detoxToleranceKeep = 0.3,    -- tolerance left after detox (careful: the old dose hits much harder)
     introMessage = true,         -- one short line the very first time the mod runs
+    -- Progress lives inside each story save (VISE 0.5.0+, Windows): a save
+    -- where you never smoked has a clean body. Without that VISE feature it
+    -- falls back to one progress for every save (scripts/.data). false = always that.
+    perSaveProgress = true,
     checkupGamePrompt = true,    -- use the game's own "press Y" prompt when it can
     checkupHoldKey = "F",        -- otherwise: hold this key (or pad button) near the hospital
     checkupHoldPad = "Y",
@@ -1718,9 +1722,121 @@ return M
 
 -- <<< substances_testmode.luau
 end)()
+local SaveFmt = (function()
+-- >>> substances_save.luau
+-- Substances Overhaul: the compact text stored inside the game's story saves.
+--
+-- VISE keeps at most 4096 bytes per mod in each story save, so the bodies
+-- (one per character, as Core.serialize returns them) are written as plain
+-- numbers in a fixed order:
+--
+--   SO1;jason=lungs,minSinceSmoke,heart|cocaine fields|nicotine fields|thc fields;lucia=...
+--
+-- Each substance: level,tolerance,dependence,minSinceBuzzDose,rush,doses,crash.
+-- A field this version does not know is simply left out when reading.
+-- Written in plain Lua 5.1 syntax (valid Luau) so it can be tested outside the game.
+
+local M = {}
+
+M.TAG = "SO1"
+M.TOP = { "lungs", "minSinceSmoke", "heart" }
+M.SUBS = { "cocaine", "nicotine", "thc" }
+M.SUB_FIELDS = { "level", "tolerance", "dependence", "minSinceBuzzDose", "rush", "doses", "crash" }
+
+local function num(v)
+    v = tonumber(v) or 0
+    if v ~= v then v = 0 end                  -- NaN
+    if v >= 1e8 then return "X" end            -- "a long time ago" (1e9 in the core)
+    if v == math.floor(v) and math.abs(v) < 1e7 then return string.format("%d", v) end
+    local s = string.format("%.3f", v)
+    s = string.gsub(s, "0+$", "")
+    s = string.gsub(s, "%.$", "")
+    return s
+end
+
+local function unnum(s)
+    if s == "X" then return 1e9 end
+    return tonumber(s) or 0
+end
+
+-- bodies = { [characterKey] = Core.serialize(...) }  ->  string
+function M.encode(bodies)
+    local keys = {}
+    for k in pairs(bodies) do table.insert(keys, k) end
+    table.sort(keys)
+    local parts = { M.TAG }
+    for _, key in ipairs(keys) do
+        local b = bodies[key]
+        local groups = {}
+        local top = {}
+        for _, f in ipairs(M.TOP) do table.insert(top, num(b[f])) end
+        table.insert(groups, table.concat(top, ","))
+        for _, sub in ipairs(M.SUBS) do
+            local s = (b.subs or {})[sub] or {}
+            local vals = {}
+            for _, f in ipairs(M.SUB_FIELDS) do table.insert(vals, num(s[f])) end
+            table.insert(groups, table.concat(vals, ","))
+        end
+        table.insert(parts, key .. "=" .. table.concat(groups, "|"))
+    end
+    return table.concat(parts, ";")
+end
+
+local function split(s, sep)
+    local out, start = {}, 1
+    while true do
+        local i = string.find(s, sep, start, true)
+        if not i then
+            table.insert(out, string.sub(s, start))
+            return out
+        end
+        table.insert(out, string.sub(s, start, i - 1))
+        start = i + 1
+    end
+end
+
+-- string -> bodies (nil if it is not ours)
+function M.decode(text)
+    if type(text) ~= "string" then return nil end
+    local parts = {}
+    for piece in string.gmatch(text, "[^;]+") do table.insert(parts, piece) end
+    if parts[1] ~= M.TAG then return nil end
+    local bodies = {}
+    for i = 2, #parts do
+        local key, rest = string.match(parts[i], "^([%w_]+)=(.*)$")
+        if key then
+            local groups = {}
+            for g in string.gmatch(rest, "[^|]+") do table.insert(groups, g) end
+            local b = { v = 1, subs = {} }
+            local top = split(groups[1] or "", ",")
+            for j, f in ipairs(M.TOP) do
+                if top[j] and top[j] ~= "" then b[f] = unnum(top[j]) end
+            end
+            for j, sub in ipairs(M.SUBS) do
+                local g = groups[j + 1]
+                if g then
+                    local vals = split(g, ",")
+                    local s = {}
+                    for k, f in ipairs(M.SUB_FIELDS) do
+                        if vals[k] and vals[k] ~= "" then s[f] = unnum(vals[k]) end
+                    end
+                    b.subs[sub] = s
+                end
+            end
+            bodies[key] = b
+        end
+    end
+    return bodies
+end
+
+return M
+
+-- <<< substances_save.luau
+end)()
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.9.0"
+local SAVE_NAME = "Substances Overhaul"   -- our blob in the game's story saves
+local VERSION = "1.9.1"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -1941,6 +2057,9 @@ local G = {
     prompt = nil,           -- the game's own prompt { id, hospital, text }
     promptBroken = false,   -- the game prompt is not available: use our own
     fade = 0,               -- our black screen 0..1 (read by the HUD)
+    saveMode = nil,         -- "save" (inside the story save) | "storage" (one for all) | nil = not known yet
+    saveGen = nil,          -- the story save load we are on (VISE generation)
+    bodies = {},            -- "save" mode: every character's body in this save
 }
 
 -- ------------------------------------------------------------ ITEM KINDS ----
@@ -2021,9 +2140,30 @@ local function modelKey(model)
     return "player"
 end
 
+-- Where bodies are kept: inside the story save the player loaded, or (no
+-- VISE support) in scripts/.data, one for every save.
+local function fetchBody(key)
+    if G.saveMode == "save" then return G.bodies[key] end
+    return vise.storage.get("state_" .. key)
+end
+
+local function writeSave()
+    local text = SaveFmt.encode(G.bodies)
+    local ok, done, why = pcall(vise.gameui.save_set, SAVE_NAME, G.saveGen, text)
+    if not ok or done ~= true then
+        logOnce("saveset:" .. tostring(G.saveGen) .. tostring(why or done),
+            "could not write the progress into the story save (" .. tostring(why or done) .. "), keeping it for later")
+    end
+end
+
 local function saveCharacter()
     if not G.char or G.autotest then return end
-    vise.storage.set("state_" .. G.char, Core.serialize(sim))
+    if G.saveMode == "save" then
+        G.bodies[G.char] = Core.serialize(sim)
+        writeSave()
+    else
+        vise.storage.set("state_" .. G.char, Core.serialize(sim))
+    end
 end
 
 local function freshCharacter(key)
@@ -2035,13 +2175,13 @@ local function freshCharacter(key)
 end
 
 local function loadCharacter(key)
-    local saved = vise.storage.get("state_" .. key)
+    local saved = fetchBody(key)
     if saved then
         sim = Core.new(Data)
         Core.load(sim, saved)
         log("character " .. key .. ": progress loaded")
     else
-        local legacy = vise.storage.get("state")
+        local legacy = G.saveMode ~= "save" and vise.storage.get("state")
         if legacy and not vise.storage.get("state_migrated") then
             -- Before v1.6 there was one body for everybody: it goes to whoever plays first.
             sim = Core.new(Data)
@@ -2060,6 +2200,62 @@ local function loadCharacter(key)
     G.bars = {}
     G.lastSmoke = nil
     saveCharacter()
+end
+
+-- Which story save are we in? Called every tick before anything else. When
+-- the player loads another save, every body comes from that save (or starts
+-- clean if the save has none of ours).
+local function pollStorySave()
+    if G.saveMode == "storage" then return end
+    local api = vise.gameui
+    if not CONFIG.perSaveProgress or not (api and api.save_get and api.save_set) then
+        G.saveMode = "storage"
+        log("progress: one for every save (" .. (CONFIG.perSaveProgress and "this VISE cannot write into story saves"
+            or "perSaveProgress = false") .. ")")
+        return
+    end
+    local ok, gen, payload, why = pcall(api.save_get, SAVE_NAME)
+    if not ok or type(gen) ~= "number" then
+        G.saveMode = "storage"
+        log("progress: one for every save (story saves not available: " .. tostring(ok and payload or gen) .. ")")
+        return
+    end
+    if gen == G.saveGen then return end
+    local first = G.saveGen == nil
+    G.saveGen = gen
+    if why == "not_read" then
+        -- VISE could not read this save: keep the bodies we have, the save keeps its own.
+        log("story save " .. gen .. ": could not read our data, keeping the current progress")
+        if first then G.saveMode = "save" end
+        return
+    end
+    G.saveMode = "save"
+    local bodies = payload and SaveFmt.decode(payload) or nil
+    G.bodies = bodies or {}
+    local n = 0
+    for _ in pairs(G.bodies) do n = n + 1 end
+    if bodies then
+        log("story save " .. gen .. ": progress loaded from the save (" .. n .. " character(s))")
+    else
+        log("story save " .. gen .. ": no Substances Overhaul data in this save, clean bodies"
+            .. (payload and " (unknown data ignored)" or ""))
+    end
+    if G.autotest then
+        G.autotest = nil   -- the loaded save wins over whatever the test had saved
+        log("AUTOTEST stopped: a story save was loaded")
+    end
+    -- A load is not a night's sleep, and nothing from the old save carries over.
+    G.lastClock = nil
+    G.session, G.lastSmoke = nil, nil
+    G.use, G.item = nil, nil
+    G.refundDebt, G.drainDebt = 0, 0
+    G.sayQueue, G.sayLater = {}, nil
+    if G.char then
+        local key = G.char
+        G.char = nil
+        loadCharacter(key)
+        G.cokeStage = Core.status(sim, "cocaine").stage
+    end
 end
 
 -- ------------------------------------------------------------- MESSAGES ----
@@ -3470,6 +3666,7 @@ end
 local function tick(dtHost)
     if not vise.native.available() then return end
 
+    pollStorySave()
     local ped = N("PLAYER_PED_ID")
     if not ped or not vise.native.handle_valid(ped) then return end
     resolveLanguage()
