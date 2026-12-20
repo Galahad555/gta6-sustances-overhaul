@@ -1,5 +1,5 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v1.7: cigarettes and joints
+-- Substances Overhaul (GTA VI, VISE Luau) - v1.9: cigarettes, joints and cocaine
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
 --   * Buzz: Focus drains slower while you use it. The more nicotine you have
@@ -10,18 +10,21 @@
 --     slower stamina regen).
 --   * Chain smoking: overdose - you walk like a drunk and the camera sways.
 --   * Lungs: damage builds up -> coughing, slower stamina and health regen.
+--   * Joints (THC) and cocaine have their own highs, comedowns and habits.
+--   * Heart: cocaine wears it down -> chest pains, earlier overdoses.
+--   * Hospital: a paid check-up treats lungs and heart, and detoxes you.
 --
 -- You smoke with the game's own inventory cigarette. Each puff costs a few
 -- health points; the mod recognises that pattern, gives most of that health
 -- back, and counts the cigarette.
 --
--- Keys (change them below):
+-- Keys (change them below). Playing normally you need none of them.
 --   END            open/close the debug panel
---   HOME           "test" smoke without a cigarette
---   INSERT         "test" bag of cocaine without the item
---   PAGEUP         "test" joint
---   DELETE + HOME  reset the current character
 --   With the debug panel open:
+--     HOME         "test" smoke without a cigarette
+--     INSERT       "test" bag of cocaine without the item
+--     PAGEUP       "test" joint
+--     DELETE+HOME  reset the current character
 --     NUMPAD1..8   jump to a stage (clean, buzz, craving, withdrawal...)
 --     NUMPAD9      automatic test of every stage (results go to vise.log)
 --     DELETE+INSERT  cocaine: jump to the next stage
@@ -42,6 +45,10 @@ local CONFIG = {
     relabelKey = "PAGEDOWN",    -- panel open: the last smoke was a joint (or, again, a cigarette)
                                 -- panel open, with resetModifierKey held: cycle the joint stages
     resetModifierKey = "DELETE",
+    -- The "test" keys (HOME, PAGEUP, INSERT, DELETE + HOME) only work with the
+    -- debug panel open, so nobody gets a free smoke or loses their progress
+    -- by accident. false = they work any time (as before v1.9).
+    testKeysNeedPanel = true,
     -- Guided test session (see README): start it with the panel open, then
     -- mark the start and end of each action. Lines go to vise.log as "TEST".
     testModeKey = "DIVIDE",      -- numpad /
@@ -120,6 +127,8 @@ local CONFIG = {
     dizzyCameraAmplitude = 0.4,
     highSwayAmplitude = 0.12,   -- a strong joint high: very light camera sway
     coughShakeAmplitude = 0.4,
+    chestPainShakeAmplitude = 0.6, -- damaged heart: the jolt of a chest pain
+    chestPainSounds = {},          -- pain sound ids for a chest pain (see MULTIPLY); none by default
 
     -- Nicotine bar: shows how much buzz you have left, as one more row under
     -- the game's health / Focus / stamina bars (top left), always the last one.
@@ -174,12 +183,19 @@ local CONFIG = {
     -- minutes for your body (blood clears, cravings grow, lungs heal).
     sleepMinutesPerHour = 15,
 
-    -- Lung check-up at a hospital: walk up on foot and pay. The doctor
-    -- clears most of the damage, but never below checkupLeavesAt.
+    -- Medical check-up at a hospital: walk up on foot and pay. The doctor
+    -- treats the lungs and the heart (most of the damage, never below
+    -- checkupLeavesAt) and, if you are hooked on something, detoxes you.
     checkup = true,
-    checkupFrom = 15,            -- offered when lung damage is above this
-    checkupLeavesAt = 15,        -- lung damage after the check-up (at most)
-    checkupPrices = { { 40, 250 }, { 70, 800 }, { 101, 2000 } },  -- { up to this damage, price }
+    checkupFrom = 15,            -- offered when lung or heart damage is above this
+    checkupLeavesAt = 15,        -- lung / heart damage after the check-up (at most)
+    checkupPrices = { { 40, 250 }, { 70, 800 }, { 101, 2000 } },  -- { up to this damage, price }, lungs and heart each
+    detox = true,                -- also offered when you are hooked (dependence where craving starts)
+    detoxPricePerPoint = 25,     -- $ per point of dependence (cocaine 60 = $1500)
+    detoxHours = 6,              -- extra hours in there
+    detoxLeavesBelow = 3,        -- dependence ends this far under where craving starts: one slip and it's back
+    detoxToleranceKeep = 0.3,    -- tolerance left after detox (careful: the old dose hits much harder)
+    introMessage = true,         -- one short line the very first time the mod runs
     checkupGamePrompt = true,    -- use the game's own "press Y" prompt when it can
     checkupHoldKey = "F",        -- otherwise: hold this key (or pad button) near the hospital
     checkupHoldPad = "Y",
@@ -200,7 +216,7 @@ local Lang = require("substances_lang")
 local TestMode = require("substances_testmode")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.8.0"
+local VERSION = "1.9.0"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -405,6 +421,9 @@ local G = {
     cokeMsgCooldown = 0,
     cokePreset = 0,
     sayLater = nil,         -- { text, at }
+    sayQueue = {},          -- lines said one after the other (the doctor)
+    heartMsgCooldown = 0,
+    introAt = nil,          -- when to show the first-run line
     drainDebt = 0,          -- cocaine overdose health drain (fractions)
     char = nil,             -- "jason" | "lucia" | "player" (whose body sim is)
     paused = false,         -- cutscene / black screen / switch
@@ -540,13 +559,23 @@ local function loadCharacter(key)
 end
 
 -- ------------------------------------------------------------- MESSAGES ----
-local function say(text)
+local function say(text, secs)
     log(text)
     if not CONFIG.messages then return end
+    secs = secs or CONFIG.subtitleSec
     if CONFIG.messageStyle == "subtitle" then
-        G.subtitle = { text = text, untilMs = G.nowMs + CONFIG.subtitleSec * 1000 }
+        G.subtitle = { text = text, untilMs = G.nowMs + secs * 1000 }
     elseif vise.gameui and vise.gameui.available and vise.gameui.available() then
-        pcall(vise.gameui.notice, "tip", nil, text, nil, 4)
+        pcall(vise.gameui.notice, "tip", nil, text, nil, secs)
+    end
+end
+
+-- Lines that follow each other (each one stays CONFIG.subtitleSec + 0.5 s).
+local function sayInOrder(lines)
+    local at = G.nowMs
+    for _, text in ipairs(lines) do
+        table.insert(G.sayQueue, { text = text, at = at })
+        at = at + (CONFIG.subtitleSec + 0.5) * 1000
     end
 end
 
@@ -667,23 +696,46 @@ local function smokeMessage(product, beforeStage, effectiveness)
     G.msgCooldown = 20
 end
 
--- A short cough with the camera kick (lungs, or a joint you are not used to).
-local function cough(ped)
-    log("cough")
-    if #CONFIG.coughSounds > 0 then N("PLAY_PAIN", ped, pick(CONFIG.coughSounds), 1.0, false) end
+-- A short camera kick that wins over the other shakes for a moment.
+local function jolt(amp, ms)
     if G.shakeKind then
         N("SHAKE_STOP", false)
     end
-    N("SHAKE", HAND_SHAKE, CONFIG.coughShakeAmplitude)
+    N("SHAKE", HAND_SHAKE, amp)
     G.shakeKind = "cough"
-    G.shakeAmp = CONFIG.coughShakeAmplitude
-    vise.timer.after(700, function()
+    G.shakeAmp = amp
+    vise.timer.after(ms, function()
         if G.shakeKind == "cough" then
             N("SHAKE_STOP", false)
             G.shakeKind = nil
             G.shakeAmp = 0
         end
     end)
+end
+
+-- A short cough with the camera kick (lungs, or a joint you are not used to).
+local function cough(ped)
+    log("cough")
+    if #CONFIG.coughSounds > 0 then N("PLAY_PAIN", ped, pick(CONFIG.coughSounds), 1.0, false) end
+    jolt(CONFIG.coughShakeAmplitude, 700)
+end
+
+-- A damaged heart: a stab in the chest. Takes a few health points (never
+-- below cocaineOverdoseMinHealth) and returns the new health.
+local function chestPain(ped, health)
+    local loss = Data.heart.painHealth
+    local after = math.max(math.min(health, CONFIG.cocaineOverdoseMinHealth), health - loss)
+    log(string.format("chest pain (heart %.0f): health %s -> %s", sim.heart, tostring(health), tostring(after)))
+    if after < health then
+        N("SET_ENTITY_HEALTH", ped, after, NULL_U64, NULL_U64, false, false)
+    end
+    if #CONFIG.chestPainSounds > 0 then N("PLAY_PAIN", ped, pick(CONFIG.chestPainSounds), 1.0, false) end
+    jolt(CONFIG.chestPainShakeAmplitude, 1200)
+    if G.heartMsgCooldown <= 0 then
+        say(pick(tr("heart_pain")))
+        G.heartMsgCooldown = 90
+    end
+    return after
 end
 
 -- Is the player using an inventory item right now? true / false, or nil
@@ -1229,12 +1281,16 @@ local COKE_PRESETS = {
     { name = "Cocaine: craving", level = 12, tolerance = 20, dependence = 60 },
     { name = "Cocaine: withdrawal", level = 0, tolerance = 30, dependence = 90 },
     { name = "Cocaine: overdose", level = 150, tolerance = 10, dependence = 40, rush = 60 },
+    { name = "Cocaine: weak heart, high", level = 40, tolerance = 30, dependence = 50, rush = 40, heart = 85 },
 }
 
 local function applyPreset(i)
     local p = PRESETS[i]
     Core.debugSet(sim, "nicotine", p)
-    if i == 1 then Core.debugSet(sim, "cocaine", COKE_PRESETS[1]) end  -- clean = nothing at all
+    if i == 1 then  -- clean = nothing at all
+        Core.debugSet(sim, "cocaine", COKE_PRESETS[1])
+        sim.heart = 0
+    end
     G.preset = i .. " " .. p.name
     log("DEBUG preset " .. G.preset)
 end
@@ -1242,6 +1298,7 @@ end
 local function applyCokePreset(i)
     local p = COKE_PRESETS[i]
     Core.debugSet(sim, "cocaine", p)
+    sim.heart = p.heart or 0
     G.cokePreset = i
     G.preset = "+" .. i .. " " .. p.name
     log("DEBUG preset " .. G.preset)
@@ -1263,8 +1320,8 @@ end
 
 local function cokeLine()
     local c = Core.status(sim, "cocaine")
-    return string.format("cocaine %s lvl %.0f/%.0f high %.2f crash %.2f tol %.0f dep %.0f (last roll +%.1f)",
-        c.stage, c.level, c.threshold, c.buzz, c.crash, c.tolerance, c.dependence, c.lastRoll or 0)
+    return string.format("cocaine %s lvl %.0f/%.0f high %.2f crash %.2f tol %.0f dep %.0f (last roll +%.1f) heart %.0f",
+        c.stage, c.level, c.threshold, c.buzz, c.crash, c.tolerance, c.dependence, c.lastRoll or 0, sim.heart)
 end
 
 -- DELETE + PAGEDOWN cycles these (THC only; nicotine and lungs stay as they are).
@@ -1359,7 +1416,8 @@ local function runAutotest(m)
 end
 
 local function handleKeys(ped)
-    if vise.input.just_pressed(CONFIG.testSmokeKey) then
+    local testOk = G.debug or not CONFIG.testKeysNeedPanel
+    if vise.input.just_pressed(CONFIG.testSmokeKey) and testOk then
         if vise.input.is_down(CONFIG.resetModifierKey) then
             freshCharacter(G.char or "player")
             saveCharacter()
@@ -1376,11 +1434,11 @@ local function handleKeys(ped)
             vise.storage.set("learnedItems", G.learnedItems)
             log("learned items forgotten")
             say(tr("coke_forgot"))
-        else
+        elseif testOk then
             cocaineUse("key")
         end
     end
-    if vise.input.just_pressed(CONFIG.testJointKey) then
+    if vise.input.just_pressed(CONFIG.testJointKey) and testOk then
         onSmoke("key", "joint")
     end
     if vise.input.just_pressed(CONFIG.debugKey) then
@@ -1440,13 +1498,44 @@ local function subtitleSnapshot()
 end
 
 -- ------------------------------------------------------- HOSPITAL ----
-local function checkupPrice(lungs)
+local function damagePrice(damage)
     local last = 0
     for _, p in ipairs(CONFIG.checkupPrices) do
         last = p[2]
-        if lungs <= p[1] then return p[2] end
+        if damage <= p[1] then return p[2] end
     end
     return last
+end
+
+-- What the doctor would treat right now: { lungs, heart, detox = { subId... }, price }
+-- or nil when there is nothing to treat.
+local function checkupNeeds()
+    local need = { lungs = false, heart = false, detox = {}, price = 0 }
+    local from = CONFIG.checkupFrom + 0.5
+    if sim.lungs > from then
+        need.lungs = true
+        need.price = need.price + damagePrice(sim.lungs)
+    end
+    if sim.heart > from then
+        need.heart = true
+        need.price = need.price + damagePrice(sim.heart)
+    end
+    if CONFIG.detox then
+        local ids = {}
+        for id in pairs(sim.subs) do table.insert(ids, id) end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            local def = Data.substances[id]
+            local dep = sim.subs[id].dependence
+            if dep >= def.cravingMinDependence then
+                table.insert(need.detox, id)
+                need.price = need.price + dep * CONFIG.detoxPricePerPoint
+            end
+        end
+    end
+    if not need.lungs and not need.heart and #need.detox == 0 then return nil end
+    need.price = math.floor(need.price / 50 + 0.5) * 50
+    return need
 end
 
 local function cashAvailable()
@@ -1573,11 +1662,53 @@ local function holdDown()
     return down
 end
 
-local function startCheckup()
-    G.checkupRun = { t = 0, before = sim.lungs, applied = false }
+local function startCheckup(need)
+    G.checkupRun = { t = 0, before = sim.lungs, heartBefore = sim.heart, need = need, applied = false }
     G.checkupHold = 0
     removePrompt()
-    log(string.format("check-up started (lungs %.0f)", sim.lungs))
+    log(string.format("check-up started (lungs %.0f, heart %.0f, detox %s)", sim.lungs, sim.heart,
+        #need.detox > 0 and table.concat(need.detox, "+") or "no"))
+end
+
+-- What the doctor does: lungs and heart down to checkupLeavesAt, and a detox
+-- for each habit: clean blood, dependence just under where craving starts,
+-- most of the tolerance gone.
+local function applyCheckup(R)
+    local need = R.need
+    if need.lungs then sim.lungs = math.min(sim.lungs, CONFIG.checkupLeavesAt) end
+    if need.heart then sim.heart = math.min(sim.heart, CONFIG.checkupLeavesAt) end
+    for _, id in ipairs(need.detox) do
+        local s = sim.subs[id]
+        local def = Data.substances[id]
+        local before = s.dependence
+        s.dependence = math.max(0, math.min(s.dependence, def.cravingMinDependence - CONFIG.detoxLeavesBelow))
+        s.tolerance = s.tolerance * CONFIG.detoxToleranceKeep
+        s.level, s.rush, s.crash = 0, 0, 0
+        log(string.format("detox %s: dependence %.0f -> %.0f, tolerance -> %.0f", id, before, s.dependence, s.tolerance))
+    end
+    local hours = CONFIG.checkupHours + (#need.detox > 0 and CONFIG.detoxHours or 0)
+    local hh, mm = N("CLOCK_HOURS"), N("CLOCK_MINUTES")
+    if hh and mm then
+        N("SET_CLOCK", (hh + hours) % 24, mm, 0, false)   -- counted like sleep (trackClock)
+    end
+    saveCharacter()
+    log(string.format("check-up: lungs %.0f -> %.0f, heart %.0f -> %.0f", R.before, sim.lungs, R.heartBefore, sim.heart))
+end
+
+local function doctorLines(R)
+    local lines = {}
+    local need = R.need
+    if need.lungs then
+        local tier = R.before >= 70 and "doctor_heavy" or R.before >= 40 and "doctor_medium" or "doctor_light"
+        table.insert(lines, pick(tr(tier)))
+    end
+    if need.heart then
+        table.insert(lines, pick(tr(R.heartBefore >= 50 and "doctor_heart_heavy" or "doctor_heart_light")))
+    end
+    if #need.detox > 0 then
+        table.insert(lines, pick(tr("doctor_detox")))
+    end
+    return lines
 end
 
 -- The visit: fade to black, the doctor, back. Runs on real time.
@@ -1586,19 +1717,12 @@ local function runCheckup()
     R.t = R.t + G.realDt
     if not R.applied and R.t >= 1.2 then
         R.applied = true
-        sim.lungs = math.min(sim.lungs, CONFIG.checkupLeavesAt)
-        local hh, mm = N("CLOCK_HOURS"), N("CLOCK_MINUTES")
-        if hh and mm then
-            N("SET_CLOCK", (hh + CONFIG.checkupHours) % 24, mm, 0, false)
-        end
-        saveCharacter()
-        log(string.format("check-up: lungs %.0f -> %.0f", R.before, sim.lungs))
+        applyCheckup(R)
     end
     if R.t >= 3.4 then
         G.checkupRun = nil
         G.fade = 0
-        local tier = R.before >= 70 and "doctor_heavy" or R.before >= 40 and "doctor_medium" or "doctor_light"
-        say(pick(tr(tier)))
+        sayInOrder(doctorLines(R))
         return
     end
     if R.t < 1.2 then
@@ -1618,7 +1742,8 @@ local function updateCheckup(ped)
     end
     local down = holdDown()
     if G.checkupLock and not down then G.checkupLock = false end
-    if not CONFIG.checkup or sim.lungs <= CONFIG.checkupFrom + 0.5 then
+    local need = CONFIG.checkup and checkupNeeds() or nil
+    if not need then
         G.checkupHold = 0
         removePrompt()
         return
@@ -1629,7 +1754,10 @@ local function updateCheckup(ped)
         local idx = nearestHospital(ped)
         if idx and N("IN_VEHICLE", ped, false) == true then idx = nil end
         if idx ~= G.checkupNear then
-            if idx then log("near hospital " .. idx .. " (lungs " .. string.format("%.0f", sim.lungs) .. ")") end
+            if idx then
+                log("near hospital " .. idx .. string.format(" (lungs %.0f, heart %.0f, detox %s)",
+                    sim.lungs, sim.heart, #need.detox > 0 and table.concat(need.detox, "+") or "no"))
+            end
             G.checkupNear = idx
         end
     end
@@ -1639,10 +1767,10 @@ local function updateCheckup(ped)
         removePrompt()
         return
     end
-    local price = checkupPrice(sim.lungs)
-    local text = string.format(tr("checkup_prompt"), price)
+    local price = need.price
+    local text = string.format(tr(#need.detox > 0 and "checkup_prompt_detox" or "checkup_prompt"), price)
     if updateGamePrompt(idx, text) then
-        if gamePromptPressed() and payCheckup(price) then startCheckup() end
+        if gamePromptPressed() and payCheckup(price) then startCheckup(need) end
         return
     end
     -- Our own prompt: hold the key.
@@ -1655,7 +1783,7 @@ local function updateCheckup(ped)
         G.checkupHold = 0
         G.checkupLock = true
         if payCheckup(price) then
-            startCheckup()
+            startCheckup(need)
             return
         end
     end
@@ -1891,7 +2019,7 @@ local function tick(dtHost)
             Core.clearBlood(sim)
             G.hud = nil
             G.bars = {}
-            log("player died: nicotine in blood reset (THC too)")
+            log("player died: what was in the blood is gone (nicotine, THC, cocaine)")
         end
         G.dead = true
         G.lastHealth, G.lastFocus = nil, nil
@@ -1995,6 +2123,11 @@ local function tick(dtHost)
     else
         G.drainDebt = 0
     end
+    -- ---- damaged heart: chest pains now and then (more often while high) ----
+    G.heartMsgCooldown = math.max(0, G.heartMsgCooldown - dt)
+    if m.chestPainPerMin > 0 and health and G.shakeKind ~= "cough" and rand() < m.chestPainPerMin * dt / 60 then
+        health = chestPain(ped, health)
+    end
     G.lastHealth = health
 
     -- ---- stamina and health regen ----
@@ -2053,6 +2186,19 @@ local function tick(dtHost)
     if G.sayLater and G.nowMs >= G.sayLater.at then
         say(G.sayLater.text)
         G.sayLater = nil
+    end
+    local q = G.sayQueue[1]
+    if q and G.nowMs >= q.at then
+        table.remove(G.sayQueue, 1)
+        say(q.text)
+    end
+    -- The very first time: one line so the player knows the mod is there.
+    if CONFIG.introMessage and not vise.storage.get("introShown") then
+        if not G.introAt then G.introAt = G.nowMs + 6000 end
+        if G.nowMs >= G.introAt then
+            vise.storage.set("introShown", "1")
+            say(tr("intro"), 9)
+        end
     end
     if thc.stage ~= G.thcStage then
         if G.msgCooldown <= 0 and (thc.stage == "craving" or thc.stage == "withdrawal" or thc.stage == "overdose") then
@@ -2127,6 +2273,7 @@ local function tick(dtHost)
         st = st,
         m = m,
         lungs = sim.lungs,
+        heart = sim.heart,
         focus = focus,
         aiming = aiming,
         doses = sim.subs.nicotine.doses,
@@ -2231,6 +2378,7 @@ local function panelLines(h)
         add(string.format("Dependence          %.0f/100 (last bag +%.1f)", c.dependence, c.lastRoll or 0))
         add(string.format("High time left      %d s   bags %.0f", math.floor(h.cokeLeft + 0.5), h.cokeDoses))
         add(string.format("Health drain        %.2f/s", m.healthDrainPerSec))
+        add(string.format("Heart damage        %.0f/100   chest pains %.2f/min", h.heart or 0, m.chestPainPerMin))
         add("Item in hand: " .. (h.item and (tostring(h.item.id) .. " " .. tostring(h.item.kind or "?")) or "-")
             .. "   learned items: " .. h.learned, "dim")
     end
@@ -2242,7 +2390,7 @@ local function panelLines(h)
     add("NUMPAD5 severe withdrawal  6 overdose", "dim")
     add("NUMPAD7 heavy smoker  8 wrecked lungs", "dim")
     add("NUMPAD9 autotest   0 freeze   HOME smoke   END close", "dim")
-    add("INSERT cocaine bag   DELETE+INSERT next cocaine stage", "dim")
+    add("INSERT cocaine bag   DELETE+INSERT next cocaine stage   DELETE+HOME reset", "dim")
     add("NUMPAD * sound probe (find a cough sound)", "dim")
     add("PAGEUP test joint   PAGEDOWN last smoke was a joint / cigarette", "dim")
     add("DELETE + PAGEDOWN joint stages (high, greening out, craving, withdrawal, clean)", "dim")

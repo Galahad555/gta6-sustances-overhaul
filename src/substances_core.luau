@@ -35,6 +35,7 @@ function Core.new(data, rng)
         subs = {},
         lungs = 0,
         minSinceSmoke = 1e9,
+        heart = 0,                -- long-term heart damage (cocaine), 0..100
         clockMin = 0,
     }
     for id in pairs(data.substances) do
@@ -45,7 +46,7 @@ end
 
 -- Snapshot for vise.storage (plain numbers only).
 function Core.serialize(self)
-    local out = { v = 1, lungs = self.lungs, minSinceSmoke = self.minSinceSmoke, subs = {} }
+    local out = { v = 1, lungs = self.lungs, minSinceSmoke = self.minSinceSmoke, heart = self.heart, subs = {} }
     for id, s in pairs(self.subs) do
         out.subs[id] = {
             level = s.level,
@@ -64,6 +65,7 @@ function Core.load(self, saved)
     if type(saved) ~= "table" then return end
     self.lungs = tonumber(saved.lungs) or 0
     self.minSinceSmoke = tonumber(saved.minSinceSmoke) or 1e9
+    self.heart = tonumber(saved.heart) or 0
     if type(saved.subs) == "table" then
         for id, sv in pairs(saved.subs) do
             local s = self.subs[id]
@@ -122,6 +124,7 @@ function Core.debugSet(self, subId, opts)
     if opts.tolerance then s.tolerance = clamp(opts.tolerance, 0, 100) end
     if opts.dependence then s.dependence = clamp(opts.dependence, 0, 100) end
     if opts.lungs then self.lungs = clamp(opts.lungs, 0, 100) end
+    if opts.heart then self.heart = clamp(opts.heart, 0, 100) end
     s.crash = opts.crash or 0
     s.rush = opts.rush or 0
     s.minSinceBuzzDose = s.rush > 0 and 0 or 1e9
@@ -173,6 +176,9 @@ function Core.use(self, productId, amount)
         self.lungs = clamp(self.lungs + p.lungDamage * k, 0, 100)
         self.minSinceSmoke = 0
     end
+    if (p.heartDamage or 0) > 0 then
+        self.heart = clamp(self.heart + p.heartDamage * k, 0, 100)
+    end
 
     local st = Core.status(self, subId)
     return {
@@ -212,6 +218,24 @@ function Core.update(self, dtSec)
         end
     end
 
+    -- Heart: an overdose strains it while it lasts; it heals very slowly
+    -- once you have been clean for a while.
+    local H = self.data.heart
+    if H then
+        for id, def in pairs(self.data.substances) do
+            if def.heartOverdosePerMin then
+                local od = Core.status(self, id).overdose
+                if od > 0 then
+                    self.heart = clamp(self.heart + def.heartOverdosePerMin * od * dtMin, 0, 100)
+                end
+            end
+        end
+        local coke = self.subs.cocaine
+        if not coke or coke.minSinceBuzzDose >= H.recoveryDelayMin then
+            self.heart = clamp(self.heart - H.recoveryPerMin * dtMin, 0, 100)
+        end
+    end
+
     -- Lungs recover slowly after a long time without smoking.
     self.minSinceSmoke = self.minSinceSmoke + dtMin
     local L = self.data.lungs
@@ -242,6 +266,10 @@ function Core.status(self, subId)
 
     -- Overdose.
     local odLimit = def.overdoseAt + s.tolerance * def.overdoseTolBonus
+    -- A damaged heart gives out sooner.
+    if def.heartOverdoseDrop then
+        odLimit = odLimit - def.heartOverdoseDrop * clamp(self.heart or 0, 0, 100) / 100
+    end
     local overdose = clamp((s.level - odLimit) / def.overdoseRange, 0, 1)
 
     -- Comedown: after the high, as strong as the binge was big.
@@ -300,7 +328,9 @@ function Core.modifiers(self)
         staminaDepletionMult = 1,
         healthDrainPerSec = 0,
         sway = 0,                 -- light camera sway (a strong high), 0..1
+        chestPainPerMin = 0,      -- damaged heart: chest pain episodes per minute
     }
+    local stim = 0                -- how hard a stimulant is pushing the heart right now
 
     for id in pairs(self.subs) do
         local def = self.data.substances[id]
@@ -340,6 +370,19 @@ function Core.modifiers(self)
         apply(E.craving, st.craving * (1 - st.withdrawal))
         apply(E.withdrawal, st.withdrawal)
         apply(E.overdose, st.overdose)
+        if def.heartOverdosePerMin then
+            stim = math.max(stim, clamp(st.buzz, 0, 1), st.overdose * 2)
+        end
+    end
+
+    local H = self.data.heart
+    if H and self.heart > H.painFrom then
+        local t = (self.heart - H.painFrom) / (100 - H.painFrom)
+        m.chestPainPerMin = H.painPerMinAtMax * t * (1 + H.painStimMult * stim)
+    end
+    if H and self.heart > H.healthFrom then
+        local t = (self.heart - H.healthFrom) / (100 - H.healthFrom)
+        m.healthRechargeMult = m.healthRechargeMult * blend(H.healthRechargeAtMax, t)
     end
 
     local L = self.data.lungs
