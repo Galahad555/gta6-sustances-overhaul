@@ -792,7 +792,29 @@ def main():
     check(sum("smoking confirmed" in s for s in gi.logs) == n_before and any("not using an item" in s for s in gi.logs),
           "then ignores health drops without item use")
 
-    errors = [s for s in gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
+    # With the game's item-use signal, the very first single puff counts at once.
+    gs = Game()
+    gs.using_item = False
+    Ls, tickss, _, _ = make_runtime(gs)
+    for _ in range(20):
+        step(gs, tickss)
+    gs.using_item = True
+    step(gs, tickss)
+    gs.health -= 3
+    step(gs, tickss)
+    gs.using_item = False
+    for _ in range(5):
+        step(gs, tickss)
+    check(any(s.startswith("[SubstancesOverhaul] puff 1 ") for s in gs.logs), "a single first puff counts right away with the item-use signal")
+    hp = gs.health
+    for _ in range(600):
+        step(gs, tickss)
+    gs.health -= 3
+    for _ in range(5):
+        step(gs, tickss)
+    check(any("not using an item" in s for s in gs.logs) and gs.health == hp - 3, "a drop without item use is ignored")
+
+    errors = [s for s in gs.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")

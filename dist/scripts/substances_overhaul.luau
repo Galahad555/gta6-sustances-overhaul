@@ -61,12 +61,12 @@ local CONFIG = {
     puffDropMax = 4,
     detectFocusRise = 0.5,   -- the game raises Focus when you finish the cigarette
     cigaretteIdleMs = 120000, -- no puff for 2 min = you put it out
-    -- Against false alarms (a bump in the car, a fall). Best case: the game
-    -- tells us when you are using an item, and then every single puff counts
-    -- right away, however far apart. Until the mod has checked that (it does
-    -- on your first whole cigarette), small health drops wait: they count
-    -- once 3 of them come within 2 minutes on foot. Nothing is applied and
-    -- no health is given back before that.
+    -- Against false alarms (a bump in the car, a fall). The game tells us
+    -- when you are using an item: a health drop while you use one is a puff
+    -- and counts right away, even a single one; a drop without it is ignored.
+    -- Only if this build doesn't give that signal: small health drops wait
+    -- and count once 3 of them come within 2 minutes on foot.
+    itemUseGraceMs = 2500,     -- a drop this soon after item use still counts
     puffsToConfirm = 3,
     puffConfirmGapMs = 120000, -- longest gap between puffs before they are confirmed
     puffMinGapMs = 400,       -- puffs are never closer than this
@@ -808,7 +808,7 @@ return M
 end)()
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.6.3"
+local VERSION = "1.6.4"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -839,6 +839,7 @@ local NAT = {
     -- What the player is using (to tell a cigarette from a joint). Undocumented.
     ITEM_HASH = { "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY", "h->i32" },
     IN_ITEM_INTERACTION = { "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION", "h->b" },
+    ITEM_ID = { "TASK::GET_ITEM_INTERACTION_ITEM_ID", "h,b->u32" },  -- the item in use, 0 = none
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
     SHAKE = { "CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32->" },
@@ -986,7 +987,7 @@ local G = {
     dead = false,
     interWorks = vise.storage.get("itemInteractionWorks") == "1",
     interFalseSeen = vise.storage.get("itemInteractionFalse") == "1",
-    interPollAt = 0,
+    lastItemUseMs = -1e9,
     char = nil,             -- "jason" | "lucia" | "player" (whose body sim is)
     paused = false,         -- cutscene / black screen / switch
     lastClock = nil,        -- game clock in minutes of the day
@@ -1196,6 +1197,16 @@ end
 -- cigarette: its nicotine, kick, tolerance, dependence and lung damage count
 -- right away, and most of its health comes back. The game raises Focus when
 -- you finish the whole cigarette: that is when we say something.
+-- Is the player using an inventory item right now? true / false, or nil
+-- when the game gives no usable answer.
+local function usingItem(ped)
+    local id = N("ITEM_ID", ped, false)
+    local inter = N("IN_ITEM_INTERACTION", ped)
+    if (type(id) == "number" and id ~= 0) or inter == true then return true, id, inter end
+    if id == 0 or inter == false then return false, id, inter end
+    return nil, id, inter
+end
+
 local function applyPuffs(ped, n, drops)
     Core.use(sim, "cigarette", n / CONFIG.puffsPerCigarette)
     G.tLastSmoke = G.nowMs
@@ -1210,7 +1221,9 @@ end
 
 local function onPuff(ped, drop)
     local item = N("ITEM_HASH", ped)
-    local inter = N("IN_ITEM_INTERACTION", ped)
+    local using, itemId, inter = usingItem(ped)
+    -- the drop can land just after the game ends the puff: a recent "on" counts
+    if using ~= nil and G.realMs - G.lastItemUseMs <= CONFIG.itemUseGraceMs then using = true end
     for _, id in ipairs(CONFIG.ignoreItems) do
         if id == item then
             log(string.format("puff ignored: item %s is not a cigarette", tostring(item)))
@@ -1218,11 +1231,11 @@ local function onPuff(ped, drop)
             return
         end
     end
-    -- Once we know the game reports "using an item" during puffs (and not
-    -- the rest of the time), it decides: with it the puff counts at once,
-    -- without it it is not a puff.
-    local reliable = G.interWorks and G.interFalseSeen
-    if reliable and inter ~= true then
+    -- The game says whether you are using an item. Once we have seen that
+    -- signal go off while idle (so it is not stuck on), it decides: with it
+    -- the puff counts at once, without it it is not a puff.
+    local reliable = G.interFalseSeen and using ~= nil
+    if reliable and not using then
         log(string.format("health -%d ignored: not using an item", drop))
         return
     end
@@ -1244,7 +1257,8 @@ local function onPuff(ped, drop)
     end
     S.puffs = S.puffs + 1
     S.lastPuff = G.nowMs
-    if inter ~= true then S.allInter = false end
+    if not using then S.allInter = false end
+    if reliable and using then S.confirmed = true end
     if not S.confirmed then
         S.pendingDrops = S.pendingDrops + drop
         if S.puffs < CONFIG.puffsToConfirm then
@@ -1259,8 +1273,8 @@ local function onPuff(ped, drop)
         applyPuffs(ped, 1, drop)
     end
     local st = Core.status(sim, "nicotine")
-    log(string.format("puff %d (-%d health): nicotine %.0f, kick %.0f (needs %.0f), stage %s, item %s, using item %s",
-        S.puffs, drop, st.level, st.rush, st.kickNeeded, st.stage, tostring(item), tostring(inter)))
+    log(string.format("puff %d (-%d health): nicotine %.0f, kick %.0f (needs %.0f), stage %s, item %s, item id %s, using item %s",
+        S.puffs, drop, st.level, st.rush, st.kickNeeded, st.stage, tostring(item), tostring(itemId), tostring(inter)))
 end
 
 local function finishCigarette(S, how)
@@ -1268,7 +1282,7 @@ local function finishCigarette(S, how)
     if S.allInter and not G.interWorks then
         G.interWorks = true
         vise.storage.set("itemInteractionWorks", "1")
-        log("the game reports item use during puffs: from now on single puffs count at once and other health drops are ignored")
+        log("the game reports item use during puffs (confirmed on a whole cigarette)")
     end
     G.cigarettes = G.cigarettes + 1
     log(string.format("cigarette finished (%s): %d puffs", how, S.puffs))
@@ -1278,13 +1292,15 @@ end
 
 -- Called every tick with the current health.
 local function trackPuffs(ped, health)
-    -- Does "using an item" go false when you are not smoking? (checked now and then)
-    if not G.interFalseSeen and not G.session and G.realMs >= G.interPollAt then
-        G.interPollAt = G.realMs + 2000
-        if N("IN_ITEM_INTERACTION", ped) == false then
-            G.interFalseSeen = true
-            vise.storage.set("itemInteractionFalse", "1")
-        end
+    -- Item-use signal, every tick: when it was last on, and whether it ever
+    -- goes off (if it is stuck on, it tells us nothing).
+    local using = usingItem(ped)
+    if using then
+        G.lastItemUseMs = G.realMs
+    elseif using == false and not G.interFalseSeen and not G.session then
+        G.interFalseSeen = true
+        vise.storage.set("itemInteractionFalse", "1")
+        log("item-use signal works (off while idle): every puff will count on its own")
     end
     if not health or not G.lastHealth then return end
     local drop = G.lastHealth - health
