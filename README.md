@@ -2,7 +2,7 @@
 
 An open source Luau mod for **VISE** (VI Script Extender), running on VODKA / larp. It turns the game's substances (tobacco, alcohol, drugs) into an addiction system with tolerance, dependence and withdrawal.
 
-Version 1.6.4 covers **cigarettes**. Alcohol, weed and the rest come next, on the same engine.
+Version 1.8 covers **cigarettes**, **joints** and **cocaine**. Alcohol and the rest come next, on the same engine.
 
 ## Why
 
@@ -28,12 +28,46 @@ In the base game a cigarette gives you a little Focus and takes a little health.
 
 You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 health in the base game; the mod counts every puff as 1/9 of a cigarette (nicotine, kick, tolerance, dependence, lungs) and gives most of its health back right away. To avoid false alarms (a bump in the car, a fall), the mod watches the game's own "using an item" signal: a health drop while you use the cigarette counts as a puff right away, even a single one, and any other drop is ignored. Only if your game build gives no such signal do small drops wait until three come within 2 minutes on foot. The cigarette counts as finished when the game raises your Focus at the end. Other damage is not refunded (a hit of exactly 2–4 health can be taken for a puff). The health cost shown in the inventory is still the game's own number.
 
+## Joints
+
+In the base game a joint takes a little health and overcharges Focus, like a stronger cigarette. With the mod it has its own body chemistry (THC), separate from nicotine:
+
+- **High (about 9 min the first times, 3 min once you are used to it):** Focus drains at 0.75 speed (0.6 with two joints stacked), health comes back 1.5x faster (you are relaxed) and stamina runs out 1.25x faster (you are a bit lazy). When the high is strong the camera sways very slightly. The game's own Focus gain is left as it is.
+- **Greening out:** three joints in a row when you are not used to it (four with some tolerance): wobbly walk, slower stamina, Focus stops refilling, until it wears off.
+- **Low addiction:** each joint adds 1.5 dependence (a cigarette adds 2) and cravings only start from 30 (about 20 joints without a long break; cigarettes start at 15). After 2 hours without smoking, dependence fades 1 point per hour.
+- **Mild withdrawal:** no shaking hands. You are irritable: Focus drains 1.2x faster and health and stamina come back a little slower.
+- **Tolerance** builds fast (+6 per joint) and fades slowly (3 points per hour).
+- **Lungs:** a joint does 0.8 of a cigarette's damage. If you are not used to weed, a puff can make you cough.
+- **Green bar:** the joint high has its own bar, under the nicotine one, with the same behaviour (fills while you smoke, drains during the high, flashes red when you crave).
+
+**How the mod tells a joint from a cigarette.** Both are smoked the same way (puffs that cost 3 health), so the mod looks at the id of the item you are using, which `vise.log` shows on every puff (`item ... (1234ABCD)`). The first time you smoke a joint it counts as a cigarette: open the debug panel (`END`) and press `PAGEDOWN`. The mod takes that smoke back, counts it as a joint, and remembers the item id (saved), so from then on joints are recognised on their own. Press `PAGEDOWN` again if it was a cigarette after all. Ids can also be listed in `jointItems` in `CONFIG`.
+
+## Cocaine
+
+In the base game a bag of cocaine turns on the game's stamina boost. With the mod that boost stays, and cocaine gets its own body chemistry: a strong high, a comedown after it, and a habit that can grab you on any bag.
+
+- **High (about 6 min the first times, 3 min once you are used to it):** stamina drains at half speed and recharges 1.5x faster. A second bag on top stacks: 0.3 drain, 1.8x recharge, and a longer high.
+- **Comedown:** when the high ends, stamina recharges slower (down to 0.7) and drains faster (up to 1.3x), and health comes back a little slower. One bag gives a short, soft comedown (about 15 min); two or more in a row give the full one, and it lasts longer the bigger the binge.
+- **Random dependence:** every bag rolls the dice. 30% of the time it adds nothing, 40% adds 5–10, 22% adds 10–15, and 8% adds 20–30 at once (your character feels that one: "I already want another one"). That is about 8 per bag on average, so 10–12 bags and you are hooked. Dependence fades slowly: 3 points per hour, after 2 hours clean.
+- **Craving and withdrawal:** no shaking, you are wiped out. Craving: stamina recharges a bit slower. Withdrawal: stamina drains 1.5x faster and recharges at 0.6, Focus drains 1.3x faster and health comes back slower.
+- **Overdose:** three bags close together (four or more with tolerance). Your heart races: shaking hands, a little dizziness, and health slowly goes down. It never takes you below 25 health (`cocaineOverdoseMinHealth`).
+- **Tolerance** builds fast in a binge (+6 per bag), so each bag of the same night hits less, and fades in a few hours (6 points per hour).
+- **Ice-blue bar:** the cocaine high has its own bar, under the joint one, with the same behaviour as the others.
+
+**How the mod recognises a bag.** Every inventory item you use is written to `vise.log` (`ITEM used: id ..., prop ..., health ..., stamina ..., max stamina ...`) with what it did. A use counts as a bag of cocaine when:
+
+1. the prop in your hand is one of the game's cocaine bag models, or
+2. its item id is known (learned before, or listed in `cocaineItems` in `CONFIG`), or
+3. the first time: the game's stamina boost turns on as you finish using it and there were no puffs. The item id is then remembered (saved), so the next bags count even when the boost is already on.
+
+If your game build never reports item use at all, a stamina boost with no smoking around it counts as a bag (`cocaineDetectByBoost`). Ids that must never count (an energy drink, say) go in `notCocaineItems`. `DELETE` + `INSERT` (with the debug panel closed) forgets the learned ids.
+
 ## Install
 
 1. Install **VISE 0.5.2 or newer** on VODKA (0.5.2 fixes the menu on VODKA). VISE goes next to the runner's exe, for example `Larp\bin\`.
 2. Copy `dist/scripts/substances_overhaul.luau` into VISE's `scripts/` folder.
 3. If you had `substances_diag.luau` from an older version, delete it.
-4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.6.4 loaded`.
+4. Start the game. `vise.log` (next to the exe) should show `[SubstancesOverhaul] v1.8.0 loaded`.
 
 ## Keys
 
@@ -41,6 +75,9 @@ You smoke with the game's own inventory cigarette (9 puffs). Each puff costs 3 h
 |---|---|
 | `END` | Open or close the debug panel |
 | `HOME` | "Test" smoke without a cigarette |
+| `PAGEUP` | "Test" joint |
+| `INSERT` | "Test" bag of cocaine |
+| `DELETE` + `INSERT` | Forget the item ids learned as cocaine (debug panel closed) |
 | `DELETE` + `HOME` | Reset the current character (back to where they start) |
 
 With the debug panel open:
@@ -58,7 +95,11 @@ With the debug panel open:
 | `NUMPAD9` | Automatic test of every stage (see below) |
 | `NUMPAD0` | Freeze or unfreeze the addiction clock |
 | `DECIMAL` (numpad `.`) | Change the language of the messages (saved) |
+| `PAGEDOWN` | The last smoke was a joint (press again: it was a cigarette). Learns the item id |
+| `DELETE` + `PAGEDOWN` | Joint stages, one per press: high, greening out, craving, withdrawal, clean |
+| `DELETE` + `INSERT` | Cocaine stages, one per press: clean, high, comedown, craving, withdrawal, overdose |
 | `MULTIPLY` (numpad `*`) | Sound probe: plays the game's pain sounds 0–40 to find a cough; put the numbers in `coughSounds` (default 3 and 6) |
+| `DIVIDE` (numpad `/`) | Start or stop the guided test session (see below) |
 
 Presets change your real progress. `NUMPAD1` or `DELETE` + `HOME` brings you back to zero.
 
@@ -72,23 +113,37 @@ GTA VI reports its language as a hash, and only the English one is known so far.
 
 ## Debug panel and automatic test
 
-The panel shows the current **stage** at the top (Normal, Buzz, Craving, Withdrawal, Overdose), then your body numbers (nicotine, tolerance, dependence, lungs), the effects that are active right now, and whether the health refund, Focus control and drunk walk work in your game build.
+The panel shows the current **stage** at the top (Normal, Buzz, Craving, Withdrawal, Overdose), then your body numbers (nicotine, tolerance, dependence, lungs), a cocaine section (stage, level, tolerance, dependence and the last bag's roll, the item in your hand and how many ids were learned), the effects that are active right now, and whether the health refund, Focus control and drunk walk work in your game build.
 
-`NUMPAD9` runs every preset for 10 seconds each, logs what the mod is doing at each step to `vise.log` (lines starting with `AUTOTEST`), and puts your real progress back at the end. Use Focus during the steps and the log also shows how fast it drained compared to the game (for example `x0.63` in the buzz step).
+`NUMPAD9` runs every preset for 10 seconds each (the 8 nicotine ones, then the 6 cocaine ones), logs what the mod is doing at each step to `vise.log` (lines starting with `AUTOTEST`), and puts your real progress back at the end. Use Focus during the steps and the log also shows how fast it drained compared to the game (for example `x0.63` in the buzz step).
 
 While playing, the mod also logs every stage change and a status line every 10 seconds while something is going on. Set `verboseLog = false` in `CONFIG` to turn that off.
 
+## Guided test session
+
+A tool to learn how the game shows each item (cigarette, joint, vape, cocaine) before the mod handles it. With the debug panel open, press numpad `/`. A banner at the top of the screen says what to do at each step: stand still, one cigarette puff, the rest of the cigarette, half a cigarette, one joint puff, the rest of the joint, the vape, a cocaine baggie, and a minute of walking around after it.
+
+| Key | What it does |
+|---|---|
+| numpad `+` | Start the step / the step is done |
+| numpad `-` | Step running: something got in the way (a phone call, a fight), throw it away and redo it. Step not started: you don't have that item, skip it |
+| numpad `/` (panel open) | Stop the session, or hide the "test done" banner |
+
+The marks work with the panel closed. While a step is running, every change in what the game reports goes to `vise.log` on lines starting with `TEST`, with the seconds since the step started: health, the item in use (hash, id and the model of the prop in hand), the item-use signal, vehicle, cutscene or black screen, Focus, stamina and max stamina, drunk level, and what the mod counted. Each step ends with a `TEST <<< END` summary line. Outside a step only changes of the item in use are logged. The mod keeps working as usual during the test, so what you smoke counts for your character.
+
+The steps and keys are in `src/substances_testmode.luau` and `CONFIG` (`testModeKey`, `testMarkKey`, `testRedoKey`).
+
 ## Save data
 
-Progress (nicotine, tolerance, dependence, lungs) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
+Progress (nicotine, THC, cocaine, tolerance, dependence, lungs) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
 
 ## Development
 
 - Source lives in `src/`. `python tools/build.py` bundles it into single files in `dist/scripts/`, so the game does not need `require()`.
 - `python tools/simulate.py` shows how the numbers evolve for different play styles; `python tools/calibrate.py` checks them against the design targets.
-- `python tools/test_fake_game.py` runs the mod against a fake game (cigarette detection, Focus control, stages, debug presets, autotest).
+- `python tools/test_fake_game.py` runs the mod against a fake game (cigarette, joint and cocaine detection, Focus control, stages, debug presets, autotest, guided test session).
 - Both tools need `pip install lupa`.
-- To add a new substance: add a substance and at least one product in `src/substances_data.luau`.
+- To add a new substance: add a substance and at least one product in `src/substances_data.luau`, its lines in `src/substances_lang.luau`, and an entry in `BAR_SPECS` in `src/main.luau` if it should have a bar.
 
 ### How it works
 
@@ -119,6 +174,48 @@ What that means in play (`python tools/calibrate.py` prints this):
 | 20 cigarettes | A smoker: craving ~15–25 min after, withdrawal 10 min later |
 
 All times are minutes of game time while playing (the clock stops when the game is paused).
+
+Joints (THC) use the same model with their own numbers:
+
+| Variable | Goes up with | Goes down with |
+|---|---|---|
+| Kick (the high) | +40 per joint | Halves every 4.5 min |
+| Level | +40 per joint | Halves every 25 min |
+| Tolerance | +6 per joint | 3 points per hour |
+| Dependence | +1.5 per joint | 1 point per hour, after 2 h without smoking |
+
+- **Greening out:** the level goes above `90 + tolerance × 0.6`.
+- **Craving:** the level drops below `dependence × 0.3`, only from dependence 30.
+
+| | Result |
+|---|---|
+| First joints | High ~8.5 min |
+| Tolerance 50 | High ~5 min |
+| Two in a row | High ~13.5 min, no greening out |
+| Three in a row | Greening out (four with tolerance 50) |
+| 20 joints, one every 20–45 min | First cravings ~1 h after the last one |
+
+Cocaine uses the same model too, with a random dependence roll and a comedown:
+
+| Variable | Goes up with | Goes down with |
+|---|---|---|
+| Kick (the high) | +40 per bag | Halves every 2.5 min |
+| Level | +40 per bag | Halves every 10 min |
+| Tolerance | +6 per bag | 6 points per hour |
+| Dependence | Random per bag: 0 (30%), 5–10 (40%), 10–15 (22%), 20–30 (8%) | 3 points per hour, after 2 h clean |
+| Comedown load | +40 per bag | Halves every 6 min, only once the high is over |
+
+- **Comedown:** strength = load / 80, shown from 10%.
+- **Craving:** the level drops below `dependence × 0.25`, only from dependence 20.
+- **Overdose:** the level goes above `95 + tolerance × 0.4`.
+
+| | Result |
+|---|---|
+| One bag | High ~6 min, comedown until ~21 min |
+| Two bags 3 min apart | High ~10 min, comedown until ~31 min |
+| Three bags 1–2 min apart | Overdose for about a minute and a half |
+| Tolerance 100 | High ~3 min |
+| Dependence 40 | Craving ~20 min after a bag, withdrawal ~30 min after |
 
 ## License
 

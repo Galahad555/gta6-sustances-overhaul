@@ -28,6 +28,11 @@ class Game:
         self.calls = []
         self.model = None
         self.using_item = None
+        self.item_id = None         # TASK::GET_ITEM_INTERACTION_ITEM_ID (None = not in this build)
+        self.stamina_max = 100.0
+        self.prop = None            # the prop in the hand while using an item
+        self.prop_model = None
+        self.item_hash = None
         self.coords = (0.0, 0.0, 0.0)
         self.cutscene = False
         self.clock = [12, 0]
@@ -82,10 +87,20 @@ class Game:
             return self.drunk > 0
         if name == "LOCALIZATION::GET_CURRENT_LANGUAGE":
             return self.language
+        if name == "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY":
+            return self.item_hash
         if name == "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION":
             return self.using_item
         if name == "ENTITY::GET_ENTITY_MODEL":
+            if self.prop is not None and args and args[0] == self.prop:
+                return self.prop_model
             return self.model
+        if name == "PED::_GET_PED_MAX_STAMINA":
+            return self.stamina_max
+        if name == "TASK::GET_ITEM_INTERACTION_ITEM_ID":
+            return self.item_id
+        if name == "TASK::_GET_ITEM_INTERACTION_PROP_ENTITY":
+            return self.prop
         if name == "ENTITY::GET_ENTITY_COORDS":
             return self.coords
         if name == "ANIMSCENE::_IS_CUTSCENE_PLAYING":
@@ -421,7 +436,7 @@ def main():
     step(g, ticks)
     press(g, ticks, "NUMPAD9")
     g.focus = 20.0
-    t_end = g.timer + 9 * 10 * 1000
+    t_end = g.timer + 15 * 10 * 1000   # 8 nicotine + 6 cocaine steps
     while g.timer < t_end:
         if (g.timer // 1000) % 10 == 3:  # use Focus a bit in every step
             g.focus_active = True
@@ -433,7 +448,9 @@ def main():
     g.focus_active = False
     results = [s for s in g.logs if "AUTOTEST result" in s]
     check(any("AUTOTEST Focus write" in s for s in g.logs), "autotest checks Focus writing")
-    check(len(results) == 16, f"autotest logs every step ({len(results)} lines)")
+    check(len(results) == 14 * 3, f"autotest logs every step ({len(results)} lines)")
+    check(any("AUTOTEST result 14: cocaine overdose" in s for s in g.logs), "autotest step 14 really is a cocaine overdose")
+    check(any("AUTOTEST result 11: cocaine crash" in s for s in g.logs), "autotest step 11 really is the comedown")
     check(any("AUTOTEST done" in s for s in g.logs), "autotest finishes")
     check(all(len(s) <= 255 for s in g.logs), "every log line fits in vise.log (255 chars)")
     step(g, ticks)
@@ -792,6 +809,122 @@ def main():
     check(sum("smoking confirmed" in s for s in gi.logs) == n_before and any("not using an item" in s for s in gi.logs),
           "then ignores health drops without item use")
 
+
+    # ---------------------------------------------------------------- joints
+    def smoke(game, ticks_, puffs=9):
+        for _ in range(puffs):
+            game.health -= 3
+            for _ in range(8):
+                step(game, ticks_)
+        game.focus = min(game.focus_max(), game.focus + 5)
+        for _ in range(5):
+            step(game, ticks_)
+
+    gj = Game()
+    gj.item_hash = 0x1234ABCD
+    Lj, ticksj, hudsj, stj = make_runtime(gj)
+    for _ in range(20):
+        step(gj, ticksj)
+    smoke(gj, ticksj)
+    check(any("cigarette finished (game)" in s and "1234ABCD" in s for s in gj.logs),
+          "an unknown item still counts as a cigarette, and its id is logged")
+    hp_before = gj.health
+    press(gj, ticksj, "END")
+    press(gj, ticksj, "PAGEDOWN")
+    check(any("relabel: last smoke" in s and "is now a joint" in s and "1234ABCD learned" in s for s in gj.logs),
+          "PAGEDOWN relabels the last smoke as a joint and learns its item id")
+    jl = stj.get("jointItems")
+    check(jl is not None and "1234ABCD" in list(jl.values()), "the learned joint id is saved")
+    state = stj.get("state_player")
+    nic = state.subs.nicotine
+    thc = state.subs.thc
+    check(nic.doses < 0.01 and thc.doses > 0.99, f"after relabelling: 0 cigarettes, 1 joint ({nic.doses:.2f} / {thc.doses:.2f})")
+    check(nic.level < 1 and thc.level > 30, f"nicotine taken out, THC put in ({nic.level:.1f} / {thc.level:.1f})")
+    check(gj.health == hp_before, "relabelling does not touch health")
+    press(gj, ticksj, "END")
+
+    def green_width(game, huds_):
+        game.rects.clear()
+        for h in huds_:
+            h()
+        green = [r for r in game.rects if abs(r[4] - 150 / 255) < 0.01 and abs(r[5] - 206 / 255) < 0.01 and r[7] > 0.3]
+        return max((r[2] for r in green), default=0)
+
+    for _ in range(10):
+        step(gj, ticksj)
+    check(green_width(gj, hudsj) > 150, "a green bar shows the joint high")
+    # second joint: recognised by the learned id
+    for _ in range(60):
+        step(gj, ticksj, 1000)
+    smoke(gj, ticksj)
+    check(any("joint finished (game)" in s for s in gj.logs), "the next joint is recognised by its item id")
+    check(any("smoking confirmed" in s and ": joint" in s for s in gj.logs), "its puffs count as a joint from the start")
+
+    # With the game's item-use signal, a known joint counts from its first puff.
+    gj.using_item = False
+    for _ in range(600):
+        step(gj, ticksj)
+    n_joint = sum("joint finished" in s for s in gj.logs)
+    for _ in range(9):
+        gj.using_item = True
+        step(gj, ticksj)
+        gj.health -= 3
+        step(gj, ticksj)
+        gj.using_item = False
+        for _ in range(6):
+            step(gj, ticksj)
+    for _ in range(100):
+        step(gj, ticksj)
+    check(any(s.startswith("[SubstancesOverhaul] puff 1 ") and "): joint," in s for s in gj.logs),
+          "with the item-use signal, the first puff of a known joint counts as a joint")
+    check(sum("joint finished" in s for s in gj.logs) == n_joint + 1, "and the joint is finished as a joint")
+
+    # A joint's high: Focus drains slower, health comes back faster.
+    gj.focus = 18.0
+    step(gj, ticksj)
+    gj.calls.clear()
+    used = use_focus(gj, ticksj, 0.2, 20)
+    check(used < 4.0 * 0.85, f"Focus drains slower while high ({used:.2f} of 4.00)")
+
+    # Greening out: three in a row with no tolerance.
+    gg = Game()
+    Lg, ticksg, hudsg, stg = make_runtime(gg)
+    for _ in range(20):
+        step(gg, ticksg)
+    for _ in range(3):
+        press(gg, ticksg, "PAGEUP")
+        for _ in range(30):
+            step(gg, ticksg)
+    check(any("THC stage: buzz -> overdose" in s or "THC stage: normal -> overdose" in s for s in gg.logs),
+          "three joints in a row: greening out")
+    check(gg.drunk > 0.3, f"greening out makes you walk wobbly (drunk {gg.drunk:.2f})")
+    hp_mult = [a[1] for n, a in gg.calls if n == "0x57C5EAAF21E4E6F8"]
+    check(hp_mult and max(hp_mult) > 1.3, f"while high, health comes back faster (x{max(hp_mult) if hp_mult else 0:.2f})")
+    for _ in range(40):
+        step(gg, ticksg, 1000)
+
+    # Joint presets and low dependence.
+    gp = Game()
+    Lp, ticksp, hudsp, stp = make_runtime(gp)
+    for _ in range(20):
+        step(gp, ticksp)
+    press(gp, ticksp, "END")
+    gp.keys_down.add("DELETE")
+    for _ in range(4):
+        press(gp, ticksp, "PAGEDOWN")
+        for _ in range(30):
+            step(gp, ticksp)
+    check(any("DEBUG preset / Joint: withdrawal" in s for s in gp.logs), "DELETE + PAGEDOWN cycles the joint stages")
+    texts = []
+    Lp.globals().vise.ui.draw_text = lambda *a: texts.append(str(a[2]))
+    for h in hudsp:
+        h()
+    check(any(t.startswith("THC: Withdrawal") for t in texts) and any("Joint item ids" in t for t in texts),
+          "the debug panel shows the THC numbers and the learned joint ids")
+    check(any("THC stage:" in s and "-> withdrawal" in s for s in gp.logs), "THC withdrawal stage is reached for a heavy user")
+    check(gp.drunk == 0 and not any(n == "CAMERA::SHAKE_GAMEPLAY_CAM" and a[0] == 0xEC6AA82D for n, a in gp.calls[-200:]),
+          "THC withdrawal has no shaking hands")
+
     # With the game's item-use signal, the very first single puff counts at once.
     gs = Game()
     gs.using_item = False
@@ -814,12 +947,233 @@ def main():
         step(gs, tickss)
     check(any("not using an item" in s for s in gs.logs) and gs.health == hp - 3, "a drop without item use is ignored")
 
-    errors = [s for s in gs.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
+    # Guided test session: marks, redo, skip, cutscene inside a step.
+    gt = Game()
+    Lt, tickst, hudst, _ = make_runtime(gt)
+    gt.using_item = False
+    for _ in range(20):
+        step(gt, tickst)
+    press(gt, tickst, "ADD")
+    check(not any(" TEST " in s for s in gt.logs), "test keys do nothing before the session starts")
+    press(gt, tickst, "END")
+    press(gt, tickst, "DIVIDE")
+    check(any("TEST session start" in s for s in gt.logs), "numpad / with the panel open starts the test session")
+    press(gt, tickst, "END")  # close the panel: the marks still work
+    press(gt, tickst, "ADD")
+    check(any("TEST >>> START step 1/" in s for s in gt.logs), "numpad + opens step 1 with the panel closed")
+    for _ in range(10):
+        step(gt, tickst)
+    press(gt, tickst, "ADD")
+    check(any("TEST <<< END step 1 idle" in s for s in gt.logs), "numpad + closes step 1")
+    press(gt, tickst, "ADD")
+    gt.using_item = True
+    step(gt, tickst)
+    gt.health -= 3
+    step(gt, tickst)
+    gt.using_item = False
+    for _ in range(5):
+        step(gt, tickst)
+    press(gt, tickst, "ADD")
+    end2 = [s for s in gt.logs if "TEST <<< END step 2 cig_puff" in s]
+    check(end2 and "health drops 1 (total -3)" in end2[0] and "cigarettes counted by the mod +0.11" in end2[0],
+          "step 2 summary shows the puff: " + (end2[0][:160] if end2 else "missing"))
+    check(any("TEST step 2 +" in s and "health 130 -> 127 (-3)" in s for s in gt.logs), "raw health drop logged inside the step")
+    press(gt, tickst, "ADD")
+    gt.cutscene = True  # e.g. a phone call or cutscene in the middle
+    for _ in range(5):
+        step(gt, tickst)
+    gt.cutscene = False
+    press(gt, tickst, "SUBTRACT")
+    check(any("TEST xxx REDO step 3" in s for s in gt.logs) and any("TEST step 3 +" in s and "busy false -> true" in s for s in gt.logs),
+          "numpad - in an open step discards it; the pause shows in the log")
+    press(gt, tickst, "SUBTRACT")
+    check(any("TEST --- SKIP step 3" in s for s in gt.logs), "numpad - with no step open skips it")
+    for _ in range(10):
+        press(gt, tickst, "SUBTRACT")
+    check(any("TEST session end (all steps done)" in s for s in gt.logs), "the session ends after the last step")
+    gt.rects.clear()
+    for f in hudst:
+        f()
+    check(any(abs(r[2] - 760 * 1080 / 1080) < 1 for r in gt.rects), "the 'test done' banner is drawn")
+    press(gt, tickst, "END")
+    press(gt, tickst, "DIVIDE")
+    gt.rects.clear()
+    for f in hudst:
+        f()
+    check(not any(abs(r[2] - 760) < 1 for r in gt.rects), "numpad / hides the 'test done' banner")
+
+    coke_logs = test_cocaine()
+
+    errors = [s for s in gt.logs + coke_logs + gs.logs + gj.logs + gg.logs + gp.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
+    pathlib.Path("/tmp/fake_test_log.txt").write_text("\n".join(gt.logs), encoding="utf-8")
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")
     print(f"\n{failures} failures")
     sys.exit(1 if failures else 0)
+
+
+def use_item(game, ticks, item_id, secs=3.0, boost_to=None, prop_model=None, puffs=0):
+    """The player uses an inventory item for a few seconds."""
+    game.using_item = True
+    game.item_id = item_id
+    if prop_model:
+        game.prop, game.prop_model = "PROPHANDLE00001", prop_model
+    n = int(secs * 10)
+    for i in range(n):
+        if puffs and i % (n // puffs) == n // puffs // 2:
+            game.health -= 3
+        step(game, ticks)
+    if boost_to:
+        game.stamina_max = boost_to
+        game.stamina = boost_to
+    game.using_item = False
+    game.item_id = 0
+    game.prop, game.prop_model = None, None
+    for _ in range(40):   # settle
+        step(game, ticks)
+
+
+def coke_level(L):
+    return L.eval("nil") if False else None
+
+
+def test_cocaine():
+    print("-- cocaine --")
+    all_logs = []
+
+    # 1. First bag: unknown id, recognised by the game's stamina boost, id learned.
+    g = Game()
+    g.using_item = False
+    g.item_id = 0
+    L, ticks, huds, storage = make_runtime(g)
+    for _ in range(30):
+        step(g, ticks)
+    use_item(g, ticks, 4242, boost_to=125.0)
+    check(any("ITEM used: id 4242" in s and "boost yes" in s for s in g.logs), "logs the item use with its id and the boost")
+    check(any("cocaine bag (game, stamina boost" in s for s in g.logs), "a bag is recognised by the stamina boost")
+    check(storage.get("learnedItems") is not None and storage["learnedItems"]["4242"] == "cocaine", "the bag's id is learned")
+    check(any("merca" in s or "invencible" in s or "anything" in s or "good stuff" in s for s in g.logs), "says a high line")
+    dep_calls = [a[1] for n, a in g.calls if n == "PED::_SET_STAMINA_DEPLETION_MULTIPLIER"]
+    check(dep_calls and abs(dep_calls[-1] - 0.5) < 0.01, f"stamina drains at half speed in the high ({dep_calls[-1:]})")
+    rec_calls = [a[1] for n, a in g.calls if n == "0xC5754B5BCBA36066"]
+    check(rec_calls and abs(rec_calls[-1] - 1.5) < 0.01, f"stamina recharges 1.5x in the high ({rec_calls[-1:]})")
+
+    g.rects.clear()
+    for h in huds:
+        h()
+    ice = [r for r in g.rects if abs(r[4] - 172 / 255) < 0.01 and abs(r[5] - 214 / 255) < 0.01 and r[7] > 0.3]
+    check(len(ice) > 0 and max(r[2] for r in ice) > 100, "an ice-blue cocaine bar shows the high")
+
+    # 2. Second bag, boost already on: known id is enough.
+    n_before = sum("cocaine bag (game" in s for s in g.logs)
+    use_item(g, ticks, 4242)
+    check(sum("cocaine bag (game, known item id" in s for s in g.logs) == 1 and
+          sum("cocaine bag (game" in s for s in g.logs) == n_before + 1, "the second bag counts by its id, no boost needed")
+    dep_calls = [a[1] for n, a in g.calls if n == "PED::_SET_STAMINA_DEPLETION_MULTIPLIER"]
+    check(abs(dep_calls[-1] - 0.3) < 0.05, f"two bags stack: stamina drains even slower ({dep_calls[-1]:.2f})")
+
+    # 3. A snack: no boost, nothing happens.
+    n_before = sum("cocaine bag" in s for s in g.logs)
+    use_item(g, ticks, 777)
+    check(sum("cocaine bag" in s for s in g.logs) == n_before and any("ITEM used: id 777" in s and "=> unknown" in s for s in g.logs),
+          "another item without a boost is logged and not counted")
+
+    # 4. Comedown after the high, with its line.
+    for _ in range(12 * 60):
+        step(g, ticks, 1000)
+    check(any("cocaine stage: buzz -> crash" in s for s in g.logs), "the high ends in a comedown")
+    check(any("bajón" in s or "coming down" in s or "Se fue el viaje" in s or "garbage" in s for s in g.logs), "says a comedown line")
+    all_logs += g.logs
+
+    # 5. The bag's prop is enough, even the first time and without a boost.
+    gp = Game()
+    gp.using_item = False
+    gp.item_id = 0
+    Lp, ticksp, _, storagep = make_runtime(gp)
+    for _ in range(30):
+        step(gp, ticksp)
+    use_item(gp, ticksp, 9001, prop_model="0xA1360BD78B054A34")
+    check(any("cocaine bag (game, prop model" in s for s in gp.logs), "a bag is recognised by its prop model")
+
+    # 6. A joint (by prop): its puffs are not cigarettes.
+    hp = gp.health
+    use_item(gp, ticksp, 5555, secs=6, prop_model="0x954972CC61470DE4", puffs=3)
+    check(any("using joint, not a cigarette" in s for s in gp.logs) and not any("puff 1 " in s for s in gp.logs),
+          "puffs while holding a joint don't count as a cigarette")
+    check(storagep["learnedItems"]["5555"] == "joint", "the joint's id is learned too")
+    all_logs += gp.logs
+
+    # 7. A build without any item signal: the boost alone counts (not right after loading).
+    gb = Game()
+    Lb, ticksb, _, _ = make_runtime(gb)
+    for _ in range(30):
+        step(gb, ticksb)
+    gb.stamina_max = 125.0
+    step(gb, ticksb)
+    check(not any("cocaine bag" in s for s in gb.logs), "a boost right after loading doesn't count")
+    gb.stamina_max = 100.0
+    for _ in range(120):
+        step(gb, ticksb)
+    gb.stamina_max = 125.0
+    step(gb, ticksb)
+    check(any("cocaine bag (game, stamina boost 100.0 -> 125.0, no item signal" in s for s in gb.logs),
+          "without an item signal the boost alone counts as a bag")
+    all_logs += gb.logs
+
+    # 8. Overdose: three test bags in a row (INSERT). Heart races, health drains but never below 25.
+    go = Game()
+    Lo, tickso, _, _ = make_runtime(go)
+    for _ in range(20):
+        step(go, tickso)
+    for _ in range(3):
+        press(go, tickso, "INSERT")
+        for _ in range(10):
+            step(go, tickso)
+    check(any("cocaine bag (key" in s and "stage overdose" in s for s in go.logs), "three bags in a row is an overdose")
+    hp0 = go.health
+    for _ in range(40):
+        step(go, tickso, 1000)
+    check(go.health < hp0 and go.health >= 25, f"overdose drains health slowly ({hp0} -> {go.health})")
+    check(any(n == "CAMERA::SHAKE_GAMEPLAY_CAM" for n, _ in go.calls), "overdose shakes the hands")
+    go.health = 26
+    for _ in range(60):
+        step(go, tickso, 1000)
+    check(go.health >= 25, f"the overdose never takes you below 25 health ({go.health})")
+    # dependence rolls are logged
+    check(any("dependence +" in s for s in go.logs), "each bag logs its dependence roll")
+    all_logs += go.logs
+
+    # 9. Panel and presets: numpad + walks the cocaine stages.
+    gq = Game()
+    Lq, ticksq, hudsq, _ = make_runtime(gq)
+    for _ in range(10):
+        step(gq, ticksq)
+    press(gq, ticksq, "END")
+    gq.keys_down.add("DELETE")
+    for i in range(5):
+        press(gq, ticksq, "INSERT")
+    gq.keys_down.clear()
+    step(gq, ticksq)
+    check(any("DEBUG preset +5 Cocaine: withdrawal" in s for s in gq.logs), "DELETE + INSERT in the panel steps through the cocaine stages")
+    check(any("cocaine stage:" in s and "-> withdrawal" in s for s in gq.logs), "the withdrawal preset is really withdrawal")
+    for h in hudsq:
+        h()
+    # DELETE + INSERT with the panel closed forgets learned items
+    press(gq, ticksq, "END")
+    gq.keys_down.add("DELETE")
+    press(gq, ticksq, "INSERT")
+    gq.keys_down.clear()
+    check(any("learned items forgotten" in s for s in gq.logs), "DELETE + INSERT forgets the learned items")
+    all_logs += gq.logs
+
+    # 10. Dependence: random per bag, sometimes zero, sometimes a big jump.
+    gains = []
+    for line in go.logs + g.logs + gp.logs:
+        if "dependence +" in line:
+            gains.append(float(line.split("dependence +")[1].split(" ")[0]))
+    check(len(gains) >= 5, f"collected {len(gains)} dependence rolls: {gains}")
+    return all_logs
 
 
 if __name__ == "__main__":

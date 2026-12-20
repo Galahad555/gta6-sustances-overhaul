@@ -86,6 +86,159 @@ M.substances = {
             },
         },
     },
+
+    cocaine = {
+        label = "Cocaine",
+
+        -- Same two numbers as nicotine: blood level (slow) and kick (fast).
+        -- A bag adds its dose (40) to both. Compared to a cigarette the high
+        -- is longer and stronger, there is a comedown after it, and the
+        -- habit can grab you on any bag (dependenceRoll).
+
+        -- Blood level halves every 10 min: you are clean again ~40 min after a bag.
+        halfLifeMin = 10,
+
+        -- Craving below dependence * 0.25 (from dependence 20, two or three bags
+        -- if you are unlucky). Dependence 40 -> craving ~20 min after a bag,
+        -- withdrawal ~10 min later. Dependence 100 -> craving ~7 min after.
+        cravingScale = 0.25,
+        cravingMinDependence = 20,
+        withdrawalAt = 0.5,
+
+        -- Tolerance builds fast in a binge (+6 a bag) and fades in hours (6 per hour).
+        toleranceGainPerDose = 6,
+        toleranceDecayPerMin = 1 / 10,
+        toleranceMaxReduction = 0.6,
+
+        -- Dependence: a roll every bag. { chance, min, max }:
+        --   30% nothing, 40% +5..10, 22% +10..15, 8% +20..30 (the one that hooks you).
+        -- About +8 a bag on average: 10-12 bags and you are hooked.
+        dependenceGainPerDose = 8,   -- only used if dependenceRoll is removed
+        dependenceRoll = {
+            { 0.30, 0, 0 },
+            { 0.40, 5, 10 },
+            { 0.22, 10, 15 },
+            { 0.08, 20, 30 },
+        },
+        -- A roll this big is something you notice ("I want another one already").
+        dependenceBigRoll = 18,
+        -- It fades slowly: 3 points per hour, only after 2 hours clean.
+        dependenceDecayPerMin = 1 / 20,
+        dependenceDecayDelayMin = 120,
+
+        -- High. With a 40 kick: ~6.5 min the first times, ~3 min at tolerance 100.
+        -- A second bag on top stacks: stronger and longer.
+        rushHalfLifeMin = 2.5,
+        buzzKickAt = 5,
+        buzzKickAtMaxTol = 15,
+        buzzFullAbove = 35,
+        buzzMaxStack = 1.5,
+
+        -- Comedown after the high: every bag adds its dose; one bag = half
+        -- strength, two or more in a row = full. It wears off (halves every
+        -- 6 min) only once the high is over: one bag ~15 min, a binge longer.
+        crash = {
+            fullAt = 80,
+            halfLifeMin = 6,
+        },
+
+        -- Overdose: three bags close together (four or more with tolerance).
+        overdoseAt = 95,
+        overdoseTolBonus = 0.4,
+        overdoseRange = 45,
+
+        effects = {
+            buzz = {
+                staminaDepletionMult = 0.5,        -- stamina lasts twice as long
+                staminaDepletionMultStrong = 0.3,  -- ...even more with a bag on top
+                staminaRechargeMult = 1.5,
+                staminaRechargeMultStrong = 1.8,
+            },
+            crash = {
+                staminaRechargeMult = 0.7,
+                staminaDepletionMult = 1.3,
+                healthRechargeMult = 0.85,
+            },
+            craving = {
+                staminaRechargeMult = 0.85,
+            },
+            withdrawal = {
+                staminaRechargeMult = 0.6,    -- wiped out
+                staminaDepletionMult = 1.5,
+                focusDrainMult = 1.3,
+                healthRechargeMult = 0.8,
+            },
+            overdose = {
+                aimTremor = 0.8,           -- heart racing, jittery hands
+                dizziness = 0.3,
+                healthDrainPerSec = 0.5,   -- slowly losing health (never below cocaineOverdoseMinHealth)
+            },
+        },
+    },
+
+    -- THC (joints). Not very addictive: dependence grows slowly and only
+    -- heavy, constant use leads to (mild) withdrawal. The high lasts longer
+    -- than a cigarette's buzz and tolerance builds fast and fades slowly.
+    thc = {
+        label = "THC",
+
+        -- Blood level: halves every 25 min. Drives the "greening out" (too
+        -- much at once) and, for heavy users, craving and withdrawal.
+        halfLifeMin = 25,
+
+        -- Craving only from dependence 30 (about 20 joints without a long
+        -- break). Nicotine starts at 15 (about 8 cigarettes).
+        cravingScale = 0.3,
+        cravingMinDependence = 30,
+        withdrawalAt = 0.5,
+
+        -- Tolerance: +6 per joint, fades 3 points per hour. At 100 a joint
+        -- works at 40%.
+        toleranceGainPerDose = 6,
+        toleranceDecayPerMin = 1 / 20,
+        toleranceMaxReduction = 0.6,
+
+        -- Dependence: +1.5 per joint; after 2 hours without smoking it fades
+        -- 1 point per hour.
+        dependenceGainPerDose = 1.5,
+        dependenceDecayPerMin = 1 / 60,
+        dependenceDecayDelayMin = 120,
+
+        -- The high: the kick halves every 4.5 min. First joints ~9 min,
+        -- tolerance 50 ~5 min, tolerance 100 ~3 min.
+        rushHalfLifeMin = 4.5,
+        buzzKickAt = 8,
+        buzzKickAtMaxTol = 25,
+        buzzFullAbove = 35,
+        buzzMaxStack = 1.5,
+
+        -- Greening out: 3 joints in a row when you are not used to it
+        -- (4 or more with tolerance 50).
+        overdoseAt = 90,
+        overdoseTolBonus = 0.6,
+        overdoseRange = 30,
+
+        effects = {
+            buzz = {
+                focusDrainMult = 0.75,        -- Focus drains at 0.75 speed while high
+                focusDrainMultStrong = 0.6,   -- ...0.6 with two joints stacked
+                healthRechargeMult = 1.5,     -- relaxed, less pain: health comes back faster
+                staminaDepletionMult = 1.25,  -- a bit lazy: stamina runs out sooner
+                sway = 1.0,                   -- light camera sway, only with a strong high
+            },
+            craving = {},
+            withdrawal = {
+                focusDrainMult = 1.2,         -- irritable: Focus drains a bit faster
+                healthRechargeMult = 0.85,
+                staminaRechargeMult = 0.9,
+            },
+            overdose = {
+                dizziness = 0.8,              -- greening out: wobbly walk
+                staminaRechargeMult = 0.7,
+                focusRegen = false,
+            },
+        },
+    },
 }
 
 M.products = {
@@ -120,6 +273,16 @@ M.products = {
         toleranceMult = 0.6,
         lungDamage = 0.3,
     },
+    -- The game's joint.
+    joint = {
+        label = "Joint",
+        substance = "thc",
+        dose = 40,
+        buzz = true,
+        dependenceMult = 1.0,
+        toleranceMult = 1.0,
+        lungDamage = 0.8,
+    },
     patch = {
         label = "Patch",
         substance = "nicotine",
@@ -129,6 +292,17 @@ M.products = {
         toleranceMult = 0.3,
         lungDamage = 0.0,
     },
+}
+
+-- The game's bag of cocaine (inventory item).
+M.products.cocaine_bag = {
+    label = "Bag of cocaine",
+    substance = "cocaine",
+    dose = 40,
+    buzz = true,
+    dependenceMult = 1.0,
+    toleranceMult = 1.0,
+    lungDamage = 0.0,
 }
 
 -- Long-term lung damage (0..100), shared by every smoked product.

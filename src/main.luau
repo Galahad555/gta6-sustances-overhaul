@@ -1,5 +1,5 @@
 -- ============================================================================
--- Substances Overhaul (GTA VI, VISE Luau) - v1.5.1: cigarettes
+-- Substances Overhaul (GTA VI, VISE Luau) - v1.7: cigarettes and joints
 --
 -- Smoking stops being "a bit of Focus and a bit less health":
 --   * Buzz: Focus drains slower while you use it. The more nicotine you have
@@ -18,20 +18,35 @@
 -- Keys (change them below):
 --   END            open/close the debug panel
 --   HOME           "test" smoke without a cigarette
+--   INSERT         "test" bag of cocaine without the item
+--   PAGEUP         "test" joint
 --   DELETE + HOME  reset the current character
 --   With the debug panel open:
 --     NUMPAD1..8   jump to a stage (clean, buzz, craving, withdrawal...)
 --     NUMPAD9      automatic test of every stage (results go to vise.log)
+--     DELETE+INSERT  cocaine: jump to the next stage
 --     NUMPAD0      freeze/unfreeze the addiction clock
 --     DECIMAL      change the language of the messages (numpad "." key)
 --     MULTIPLY     sound probe: plays the game's pain sounds to find a cough (numpad "*")
+--     PAGEDOWN     "that was a joint" / "no, it was a cigarette"
+--     DELETE + PAGEDOWN  joint stages: high, greening out, craving, withdrawal, clean
+--     DIVIDE       guided test session (numpad "/"): then numpad "+" marks the
+--                  start/end of each step and numpad "-" redoes or skips it
 -- ============================================================================
 
 -- ---------------------------------------------------------------- CONFIG ----
 local CONFIG = {
     debugKey = "END",
     testSmokeKey = "HOME",
+    testJointKey = "PAGEUP",
+    relabelKey = "PAGEDOWN",    -- panel open: the last smoke was a joint (or, again, a cigarette)
+                                -- panel open, with resetModifierKey held: cycle the joint stages
     resetModifierKey = "DELETE",
+    -- Guided test session (see README): start it with the panel open, then
+    -- mark the start and end of each action. Lines go to vise.log as "TEST".
+    testModeKey = "DIVIDE",      -- numpad /
+    testMarkKey = "ADD",         -- numpad +
+    testRedoKey = "SUBTRACT",    -- numpad -
 
     -- "auto" follows the game's language. Or force one: "en", "es", "pt",
     -- "fr", "de", "it", "pl", "ru".
@@ -72,6 +87,30 @@ local CONFIG = {
     -- Item ids (from "item" in the puff lines of vise.log) that are NOT
     -- cigarettes, e.g. joints. Their puffs are ignored.
     ignoreItems = {},
+    -- Joints are smoked like cigarettes (puffs that cost a little health).
+    -- Item ids listed here count as joints. The mod also learns them: after
+    -- smoking a joint, open the debug panel and press PAGEDOWN.
+    jointItems = {},
+    puffsPerJoint = 9,
+    jointCoughBelowTolerance = 30, -- not used to it: a puff can make you cough
+    jointCoughChance = 0.35,
+    relabelWithinMin = 30,         -- PAGEDOWN fixes a smoke up to this long ago
+
+    -- Cocaine: the game's bag of cocaine from the inventory. Every item you
+    -- use is written to vise.log ("ITEM used: ...") with its id and what it
+    -- did. A bag is recognised by its prop (the bag model), by a known id,
+    -- or, the first time, by what it does: the game's stamina boost with no
+    -- puffs. Then its id is remembered.
+    cocaineItems = {},           -- item ids that are cocaine
+    notCocaineItems = {},        -- item ids that must never count as cocaine (an energy drink, say)
+    cocaineLearn = true,         -- remember the id of an item recognised as cocaine by its effect
+    cocaineDetectByBoost = true, -- if the game never reports item use: a stamina boost without smoking counts as a bag
+    itemSettleMs = 2500,         -- after an item use ends, wait this long for its effect
+    itemMinUseMs = 800,          -- shorter item uses were cancelled
+    boostJump = 0.5,             -- max stamina going up by this much = the game's stamina boost
+    cocaineOverdoseMinHealth = 25, -- a cocaine overdose drains health down to here, never lower
+    testCocaineKey = "INSERT",   -- "test" bag. DELETE + INSERT: next cocaine stage with the
+                                 -- debug panel open, forget the learned items with it closed
 
     -- Shaky hands (camera shake amplitude) at full withdrawal.
     tremorIdleAmplitude = 0.3,  -- always, while walking around
@@ -79,6 +118,7 @@ local CONFIG = {
     -- Overdose: drunk walk strength (0..1) and camera sway.
     drunkMax = 1.0,
     dizzyCameraAmplitude = 0.4,
+    highSwayAmplitude = 0.12,   -- a strong joint high: very light camera sway
     coughShakeAmplitude = 0.4,
 
     -- Nicotine bar: shows how much buzz you have left, as one more row under
@@ -107,6 +147,12 @@ local CONFIG = {
     barIconSize = 24,
     barColor = { 240, 184, 104 },     -- ember amber, in the game's pastel style
     barOverdoseColor = { 226, 120, 110 },
+    jointBar = true,                  -- a second bar for the joint high, under the nicotine one
+    jointBarColor = { 150, 206, 120 }, -- soft green
+    jointBarOverdoseColor = { 196, 214, 110 },
+    cocaineBar = true,                -- a bar for the cocaine high, under the joint one
+    cocaineBarColor = { 172, 214, 240 }, -- ice blue
+    cocaineBarOverdoseColor = { 226, 120, 110 },
     barBlinkBelow = 0.15,
     barWithdrawalColor = { 230, 70, 60 },
     withdrawalFlashSec = 2,            -- each flash of the empty bar
@@ -151,9 +197,10 @@ local CONFIG = {
 local Data = require("substances_data")
 local Core = require("substances_core")
 local Lang = require("substances_lang")
+local TestMode = require("substances_testmode")
 
 local TAG = "[SubstancesOverhaul] "
-local VERSION = "1.6.4"
+local VERSION = "1.8.0"
 local HAND_SHAKE = 0xEC6AA82D   -- JOAAT32("HAND_SHAKE"), verified in 1.0.2.1
 local DRUNK_SHAKE = 0x38208C89  -- JOAAT32("DRUNK_SHAKE"), verified in 1.0.2.1
 local FOCUS_SLOT = 0            -- Focus = special ability slot 0 (as vise-menu uses it)
@@ -163,6 +210,18 @@ local NO_ENTITY = string.rep("\0", 16)
 local MODEL_KEYS = {
     ["0xb7431d4f0c0a634f"] = "jason", -- vise-validate: model-hash
     ["0xa6b910d64a400959"] = "lucia", -- vise-validate: model-hash
+}
+
+-- Props the game puts in your hand, by model (from the VISE catalogue).
+local ITEM_MODELS = {
+    ["0xa1360bd78b054a34"] = "cocaine",   -- prop_am_coke_bag_01a -- vise-validate: model-hash
+    ["0x700a7b9c80f38305"] = "cocaine",   -- prop_am_com_drugs_coke_bagged_01a -- vise-validate: model-hash
+    ["0x016d1aeb8a3e48d9"] = "cocaine",   -- prop_am_com_drugs_coke_bagged_01b -- vise-validate: model-hash
+    ["0x53f5c08b01e85891"] = "cocaine",   -- prop_am_com_drugs_coke_bagged_mymy_01a -- vise-validate: model-hash
+    ["0x490cd0445d57c496"] = "cocaine",   -- prop_am_coke_mirror_01a -- vise-validate: model-hash
+    ["0x954972cc61470de4"] = "joint",     -- prop_am_joint_01a -- vise-validate: model-hash
+    ["0x53442208cade38bc"] = "cigarette", -- prop_am_cigarette_01a -- vise-validate: model-hash
+    ["0x8d0d515e6493c977"] = "cigarette", -- prop_am_cigarette_01b -- vise-validate: model-hash
 }
 
 local NAT = {
@@ -179,12 +238,17 @@ local NAT = {
     FOCUS_SET = { "0x74C5D2DAF356C98E", "h,i32,f32->" },          -- FRACTION 0..1 of the bar
     FOCUS_ACTIVE = { "PLAYER::IS_SPECIAL_ABILITY_ACTIVE", "h,i32->b" },
     STAMINA_GET = { "PED::_GET_PED_STAMINA", "h->f32" },
+    STAMINA_MAX = { "PED::_GET_PED_MAX_STAMINA", "h->f32" },
+    -- The prop in your hand while using an item (slot 0) -> its model tells a bag from a joint.
+    ITEM_PROP = { "TASK::_GET_ITEM_INTERACTION_PROP_ENTITY", "h,u32->h" },
     STAMINA_DEPLETION = { "PED::_SET_STAMINA_DEPLETION_MULTIPLIER", "h,f32->" },
     PLAY_PAIN = { "AUDIO::PLAY_PAIN", "h,i32,f32,b->" },
     -- What the player is using (to tell a cigarette from a joint). Undocumented.
     ITEM_HASH = { "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY", "h->i32" },
     IN_ITEM_INTERACTION = { "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION", "h->b" },
     ITEM_ID = { "TASK::GET_ITEM_INTERACTION_ITEM_ID", "h,b->u32" },  -- the item in use, 0 = none
+    ITEM_PROP = { "TASK::_GET_ITEM_INTERACTION_PROP_ENTITY", "h,i32->h" }, -- the prop in hand (test log only)
+    STAMINA_MAX = { "PED::_GET_PED_MAX_STAMINA", "h->f32" },
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
     SHAKE = { "CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32->" },
@@ -313,26 +377,35 @@ local G = {
     preset = nil,           -- name of the last debug preset
     autotest = nil,         -- running automatic test
     hud = nil,              -- snapshot for the render thread
-    barMax = 0,             -- buzz seconds when the bar was last full
-    barShown = 0,           -- smoothed bar length 0..1
-    barAlpha = 0,
-    barKind = "buzz",
-    barRow = nil,           -- smoothed row index (0 = first row)
+    bars = {},              -- HUD bar state per substance (see BAR_SPECS)
     meterSeen = {},         -- when each game bar last changed
     meterLast = {},
     peekUntil = -1e9,
     realMs = 0,             -- real time (the HUD runs on it, not on game time)
     realDt = 0,
     wheel = false,
-    warnUntil = -1e9,       -- craving / withdrawal flash
-    warnKind = nil,
-    warnNextAt = 0,
+    thcStage = "normal",
+    lastSmoke = nil,        -- the last smoke session, so PAGEDOWN can relabel it
+    simSec = 0,             -- seconds the body clock has run (for relabelling)
+    jointPreset = 0,
+    joints = 0,             -- whole joints finished this session of play
     soundProbe = nil,       -- running sound probe
     subtitle = nil,
     dead = false,
     interWorks = vise.storage.get("itemInteractionWorks") == "1",
     interFalseSeen = vise.storage.get("itemInteractionFalse") == "1",
     lastItemUseMs = -1e9,
+    use = nil,              -- item being used right now (see trackItems)
+    item = nil,             -- { id, kind } of that item, for the other detectors
+    itemSignalSeen = false, -- the game has reported item use at least once
+    learnedItems = vise.storage.get("learnedItems") or {},  -- [tostring(id)] = "cocaine" | ...
+    lastStamMax = nil,
+    boostWatchFrom = 0,     -- ignore boost changes right after loading / switching
+    cokeStage = "normal",
+    cokeMsgCooldown = 0,
+    cokePreset = 0,
+    sayLater = nil,         -- { text, at }
+    drainDebt = 0,          -- cocaine overdose health drain (fractions)
     char = nil,             -- "jason" | "lucia" | "player" (whose body sim is)
     paused = false,         -- cutscene / black screen / switch
     lastClock = nil,        -- game clock in minutes of the day
@@ -346,6 +419,64 @@ local G = {
     promptBroken = false,   -- the game prompt is not available: use our own
     fade = 0,               -- our black screen 0..1 (read by the HUD)
 }
+
+-- ------------------------------------------------------------ ITEM KINDS ----
+-- Which items are joints: CONFIG.jointItems plus the ones the player taught
+-- the mod with PAGEDOWN (saved). Ids are compared as unsigned 32-bit.
+local function itemKey(item)
+    if type(item) ~= "number" then return nil end
+    if item < 0 then item = item + 4294967296 end
+    if item == 0 then return nil end
+    return string.format("%08X", item % 4294967296)
+end
+
+local learnedJoints = {}
+do
+    local saved = vise.storage.get("jointItems")
+    if type(saved) == "table" then
+        for k, v in pairs(saved) do
+            if type(v) == "string" then learnedJoints[v] = true
+            elseif type(k) == "string" and v then learnedJoints[k] = true end
+        end
+    end
+end
+
+local function jointIdsText()
+    local list = {}
+    for k in pairs(learnedJoints) do table.insert(list, k) end
+    table.sort(list)
+    return #list > 0 and table.concat(list, ", ") or "none learned yet"
+end
+
+local function saveLearnedJoints()
+    local list = {}
+    for k in pairs(learnedJoints) do table.insert(list, k) end
+    table.sort(list)
+    vise.storage.set("jointItems", list)
+end
+
+local function isJointItem(item)
+    local key = itemKey(item)
+    if not key then return false end
+    if learnedJoints[key] then return true end
+    for _, id in ipairs(CONFIG.jointItems) do
+        if itemKey(id) == key then return true end
+    end
+    return false
+end
+
+-- What the player is smoking: "joint" or "cigarette". A shared item tracker
+-- (G.item, if another part of the mod fills it) wins over our own list.
+local function smokeProduct(item)
+    if type(G.item) == "table" then
+        if G.item.kind == "joint" then return "joint" end
+        if G.item.kind == "cigarette" then return "cigarette" end
+    end
+    if isJointItem(item) then return "joint" end
+    return "cigarette"
+end
+
+local PRODUCT_SUB = { cigarette = "nicotine", joint = "thc" }
 
 -- ----------------------------------------------------------- CHARACTERS ----
 -- Jason and Lucia each have their own body: tolerance, habit, lungs.
@@ -402,7 +533,9 @@ local function loadCharacter(key)
     end
     G.char = key
     G.stage = Core.status(sim, "nicotine").stage
-    G.barMax, G.barShown, G.barAlpha = 0, 0, 0
+    G.thcStage = Core.status(sim, "thc").stage
+    G.bars = {}
+    G.lastSmoke = nil
     saveCharacter()
 end
 
@@ -512,36 +645,47 @@ local function setFocus(ped, points)
 end
 
 -- ---------------------------------------------------------------- SMOKE ----
-local function smokeMessage(beforeStage, effectiveness)
-    local st = Core.status(sim, "nicotine")
+-- Message keys: the cigarette uses the plain ones ("buzz", "craving"...),
+-- the joint the same names with "joint_" in front.
+local function msgKey(sub, key)
+    if sub == "thc" then return "joint_" .. key end
+    return key
+end
+
+local function smokeMessage(product, beforeStage, effectiveness)
+    local sub = PRODUCT_SUB[product] or "nicotine"
+    local st = Core.status(sim, sub)
     if st.stage == "overdose" then
-        say(pick(tr("overdose")))
+        say(pick(tr(msgKey(sub, "overdose"))))
     elseif beforeStage == "withdrawal" or beforeStage == "craving" then
-        say(pick(tr("relief")))
+        say(pick(tr(msgKey(sub, "relief"))))
     elseif effectiveness < 0.55 then
-        say(pick(tr("buzzWeak")))
+        say(pick(tr(msgKey(sub, "buzzWeak"))))
     else
-        say(pick(tr("buzz")))
+        say(pick(tr(msgKey(sub, "buzz"))))
     end
     G.msgCooldown = 20
 end
 
--- HOME key: a whole "test" cigarette at once.
-local function onSmoke(source)
-    local before = Core.status(sim, "nicotine")
-    local r = Core.use(sim, "cigarette")
-    G.tLastSmoke = G.nowMs
-    G.cigarettes = G.cigarettes + 1
-    log(string.format("cigarette (%s): effect %.0f%%, nicotine %.0f -> %.0f",
-        source, r.effectiveness * 100, before.level, Core.status(sim, "nicotine").level))
-    smokeMessage(before.stage, r.effectiveness)
-    vise.events.emit("substances:used", { product = "cigarette", effectiveness = r.effectiveness })
+-- A short cough with the camera kick (lungs, or a joint you are not used to).
+local function cough(ped)
+    log("cough")
+    if #CONFIG.coughSounds > 0 then N("PLAY_PAIN", ped, pick(CONFIG.coughSounds), 1.0, false) end
+    if G.shakeKind then
+        N("SHAKE_STOP", false)
+    end
+    N("SHAKE", HAND_SHAKE, CONFIG.coughShakeAmplitude)
+    G.shakeKind = "cough"
+    G.shakeAmp = CONFIG.coughShakeAmplitude
+    vise.timer.after(700, function()
+        if G.shakeKind == "cough" then
+            N("SHAKE_STOP", false)
+            G.shakeKind = nil
+            G.shakeAmp = 0
+        end
+    end)
 end
 
--- The game's cigarette: every puff costs 3 health. Each puff is 1/9 of a
--- cigarette: its nicotine, kick, tolerance, dependence and lung damage count
--- right away, and most of its health comes back. The game raises Focus when
--- you finish the whole cigarette: that is when we say something.
 -- Is the player using an inventory item right now? true / false, or nil
 -- when the game gives no usable answer.
 local function usingItem(ped)
@@ -552,8 +696,31 @@ local function usingItem(ped)
     return nil, id, inter
 end
 
-local function applyPuffs(ped, n, drops)
-    Core.use(sim, "cigarette", n / CONFIG.puffsPerCigarette)
+-- HOME / PAGEUP: a whole "test" cigarette or joint at once.
+local function onSmoke(source, product)
+    product = product or "cigarette"
+    local sub = PRODUCT_SUB[product]
+    local before = Core.status(sim, sub)
+    local r = Core.use(sim, product)
+    G.tLastSmoke = G.nowMs
+    if product == "joint" then G.joints = G.joints + 1 else G.cigarettes = G.cigarettes + 1 end
+    log(string.format("%s (%s): effect %.0f%%, %s %.0f -> %.0f", product,
+        source, r.effectiveness * 100, sub, before.level, Core.status(sim, sub).level))
+    smokeMessage(product, before.stage, r.effectiveness)
+    vise.events.emit("substances:used", { product = product, effectiveness = r.effectiveness })
+end
+
+local function puffsPer(product)
+    return product == "joint" and CONFIG.puffsPerJoint or CONFIG.puffsPerCigarette
+end
+
+-- The game's cigarette or joint: every puff costs 3 health. Each puff is 1/9
+-- of it: its dose, kick, tolerance, dependence and lung damage count right
+-- away, and most of its health comes back. The game raises Focus when you
+-- finish it: that is when we say something.
+local function applyPuffs(ped, S, n, drops)
+    Core.use(sim, S.product, n / puffsPer(S.product))
+    S.applied = S.applied + n
     G.tLastSmoke = G.nowMs
     -- give back most of the health, carrying the fractions over
     G.refundDebt = G.refundDebt + drops * CONFIG.vanillaHealthRefund
@@ -562,6 +729,11 @@ local function applyPuffs(ped, n, drops)
         G.refundDebt = G.refundDebt - give
         giveHealth(ped, give)
     end
+    -- Not used to weed: a puff can make you cough.
+    if S.product == "joint" and sim.subs.thc.tolerance < CONFIG.jointCoughBelowTolerance
+        and G.shakeKind ~= "cough" and rand() < CONFIG.jointCoughChance then
+        cough(ped)
+    end
 end
 
 local function onPuff(ped, drop)
@@ -569,6 +741,14 @@ local function onPuff(ped, drop)
     local using, itemId, inter = usingItem(ped)
     -- the drop can land just after the game ends the puff: a recent "on" counts
     if using ~= nil and G.realMs - G.lastItemUseMs <= CONFIG.itemUseGraceMs then using = true end
+    local known = G.item and G.item.kind
+    if known and known ~= "cigarette" then
+        log(string.format("health -%d ignored: using %s, not a cigarette (item id %s)", drop, known, tostring(G.item.id)))
+        return
+    end
+    -- What is being smoked: the item in use, else the inventory hash.
+    if type(itemId) == "number" and itemId ~= 0 then item = itemId end
+    if (item == nil or item == 0) and type(G.item) == "table" then item = G.item.id end
     for _, id in ipairs(CONFIG.ignoreItems) do
         if id == item then
             log(string.format("puff ignored: item %s is not a cigarette", tostring(item)))
@@ -588,18 +768,21 @@ local function onPuff(ped, drop)
         log(string.format("health -%d ignored: in a vehicle", drop))
         return
     end
-    local before = Core.status(sim, "nicotine")
     local S = G.session
     if S and G.nowMs - S.lastPuff < CONFIG.puffMinGapMs then
         log(string.format("health -%d ignored: too soon after the last one", drop))
         return
     end
     if not S then
+        local product = smokeProduct(item)
+        local before = Core.status(sim, PRODUCT_SUB[product])
         S = { start = G.nowMs, puffs = 0, lastPuff = G.nowMs, startStage = before.stage,
             effectiveness = before.effectiveness, confirmed = reliable == true, pendingDrops = 0,
-            allInter = true }
+            allInter = true, product = product, item = item, applied = 0,
+            snap = Core.serialize(sim), snapSim = G.simSec }
         G.session = S
     end
+    if S.item == nil and item ~= nil then S.item = item end
     S.puffs = S.puffs + 1
     S.lastPuff = G.nowMs
     if not using then S.allInter = false end
@@ -611,15 +794,23 @@ local function onPuff(ped, drop)
                 S.puffs, drop, tostring(item), tostring(inter)))
             return
         end
+        -- Decide what it is now that it is real (the item tracker may know by now).
+        local product = smokeProduct(S.item)
+        if product ~= S.product then
+            local before = Core.status(sim, PRODUCT_SUB[product])
+            S.product, S.startStage, S.effectiveness = product, before.stage, before.effectiveness
+        end
         S.confirmed = true
-        applyPuffs(ped, S.puffs, S.pendingDrops)
-        log(string.format("smoking confirmed after %d puffs", S.puffs))
+        applyPuffs(ped, S, S.puffs, S.pendingDrops)
+        log(string.format("smoking confirmed after %d puffs: %s (item %s)", S.puffs, S.product, tostring(S.item)))
     else
-        applyPuffs(ped, 1, drop)
+        applyPuffs(ped, S, 1, drop)
     end
-    local st = Core.status(sim, "nicotine")
-    log(string.format("puff %d (-%d health): nicotine %.0f, kick %.0f (needs %.0f), stage %s, item %s, item id %s, using item %s",
-        S.puffs, drop, st.level, st.rush, st.kickNeeded, st.stage, tostring(item), tostring(itemId), tostring(inter)))
+    G.lastSmoke = S
+    local st = Core.status(sim, PRODUCT_SUB[S.product])
+    log(string.format("puff %d (-%d health): %s, level %.0f, kick %.0f (needs %.0f), stage %s, item %s (%s), item id %s, using item %s",
+        S.puffs, drop, S.product, st.level, st.rush, st.kickNeeded, st.stage, tostring(item),
+        tostring(itemKey(item)), tostring(itemId), tostring(inter)))
 end
 
 local function finishCigarette(S, how)
@@ -629,10 +820,62 @@ local function finishCigarette(S, how)
         vise.storage.set("itemInteractionWorks", "1")
         log("the game reports item use during puffs (confirmed on a whole cigarette)")
     end
-    G.cigarettes = G.cigarettes + 1
-    log(string.format("cigarette finished (%s): %d puffs", how, S.puffs))
-    smokeMessage(S.startStage, S.effectiveness)
-    vise.events.emit("substances:used", { product = "cigarette", effectiveness = S.effectiveness })
+    S.finishedAt = G.nowMs
+    if S.product == "joint" then G.joints = G.joints + 1 else G.cigarettes = G.cigarettes + 1 end
+    log(string.format("%s finished (%s): %d puffs, item %s (%s)", S.product, how, S.puffs,
+        tostring(S.item), tostring(itemKey(S.item))))
+    smokeMessage(S.product, S.startStage, S.effectiveness)
+    vise.events.emit("substances:used", { product = S.product, effectiveness = S.effectiveness })
+end
+
+-- PAGEDOWN: the last smoke was the other thing. Puts the body back to how
+-- it was before that smoke, counts it as the right product, replays the time
+-- since, and remembers the item for next time.
+local function relabelLastSmoke()
+    local S = G.session or G.lastSmoke
+    if not S or not S.confirmed then
+        log("relabel: nothing smoked recently")
+        say(tr("joint_nothingToFix"))
+        return
+    end
+    if G.simSec - S.snapSim > CONFIG.relabelWithinMin * 60 then
+        log("relabel: the last smoke was too long ago")
+        say(tr("joint_nothingToFix"))
+        return
+    end
+    local to = S.product == "joint" and "cigarette" or "joint"
+    local elapsed = G.simSec - S.snapSim
+    local lungs, minSince = sim.lungs, sim.minSinceSmoke
+    sim = Core.new(Data)
+    Core.load(sim, S.snap)
+    S.product = to
+    Core.use(sim, to, S.applied / puffsPer(to))
+    Core.update(sim, elapsed)
+    -- lung healing since then is not worth replaying exactly; keep the
+    -- current value minus the old product's share plus the new one's
+    local dl = (Data.products[to].lungDamage or 0) - (Data.products[to == "joint" and "cigarette" or "joint"].lungDamage or 0)
+    sim.lungs = clamp(lungs + dl * S.applied / puffsPer(to), 0, 100)
+    sim.minSinceSmoke = minSince
+    if S.finishedAt then
+        if to == "joint" then
+            G.cigarettes, G.joints = math.max(0, G.cigarettes - 1), G.joints + 1
+        else
+            G.joints, G.cigarettes = math.max(0, G.joints - 1), G.cigarettes + 1
+        end
+    end
+    local key = itemKey(S.item)
+    if key then
+        if to == "joint" then learnedJoints[key] = true else learnedJoints[key] = nil end
+        saveLearnedJoints()
+    end
+    log(string.format("relabel: last smoke (%d puffs, item %s) is now a %s; %s",
+        S.applied, tostring(S.item), to,
+        key and ("item " .. key .. (to == "joint" and " learned as a joint" or " is a cigarette again"))
+            or "the game gave no item id, so it can't be told apart automatically"))
+    say(tr(to == "joint" and "joint_marked" or "joint_unmarked"))
+    G.stage = Core.status(sim, "nicotine").stage
+    G.thcStage = Core.status(sim, "thc").stage
+    saveCharacter()
 end
 
 -- Called every tick with the current health.
@@ -673,6 +916,156 @@ local function trackPuffs(ped, health)
         else
             log(string.format("cigarette left unfinished after %d puffs", S.puffs))
             G.session = nil
+        end
+    end
+end
+
+-- -------------------------------------------------------------- COCAINE ----
+local function cocaineUse(source, why)
+    local before = Core.status(sim, "cocaine")
+    local r = Core.use(sim, "cocaine_bag")
+    local st = Core.status(sim, "cocaine")
+    log(string.format("cocaine bag (%s%s): effect %.0f%%, cocaine %.0f -> %.0f, dependence +%.1f -> %.0f, tolerance %.0f, stage %s",
+        source, why and (", " .. why) or "", r.effectiveness * 100, before.level, st.level,
+        r.dependenceGain, st.dependence, st.tolerance, st.stage))
+    if st.stage == "overdose" then
+        say(pick(tr("coke_overdose")))
+    elseif before.stage == "withdrawal" or before.stage == "craving" or before.stage == "crash" then
+        say(pick(tr("coke_relief")))
+    elseif r.effectiveness < 0.55 then
+        say(pick(tr("coke_buzzWeak")))
+    else
+        say(pick(tr("coke_buzz")))
+    end
+    G.cokeMsgCooldown = 20
+    G.cokeStage = st.stage
+    -- A big jump in dependence is something you feel a little later.
+    if r.dependenceGain >= (Data.substances.cocaine.dependenceBigRoll or 1e9) then
+        G.sayLater = { text = pick(tr("coke_hooked")), at = G.nowMs + 8000 }
+    end
+    vise.events.emit("substances:used", { product = "cocaine_bag", effectiveness = r.effectiveness })
+end
+
+-- ---------------------------------------------------------------- ITEMS ----
+-- Every inventory item the player uses is followed from start to end and
+-- logged with what it did, so a single vise.log tells which id is which.
+local function modelKind(model)
+    if type(model) == "string" then
+        local hex = string.lower(model)
+        if string.sub(hex, 1, 2) == "0x" then
+            hex = "0x" .. string.rep("0", 18 - #hex) .. string.sub(hex, 3)
+        end
+        return ITEM_MODELS[hex]
+    elseif type(model) == "number" then
+        local v = model < 0 and model + 2 ^ 64 or model
+        for hex, kind in pairs(ITEM_MODELS) do
+            local h = tonumber(hex)
+            if h and math.abs(h - v) <= h * 1e-12 then return kind end
+        end
+    end
+    return nil
+end
+
+local function inList(list, id)
+    for _, v in ipairs(list) do
+        if v == id then return true end
+    end
+    return false
+end
+
+local function itemKind(id)
+    if type(id) ~= "number" or id == 0 then return nil end
+    if inList(CONFIG.cocaineItems, id) then return "cocaine" end
+    return G.learnedItems[tostring(id)]
+end
+
+local function learnItem(id, kind, why)
+    if type(id) ~= "number" or id == 0 or not CONFIG.cocaineLearn then return end
+    if G.learnedItems[tostring(id)] == kind then return end
+    G.learnedItems[tostring(id)] = kind
+    vise.storage.set("learnedItems", G.learnedItems)
+    log(string.format("learned: item id %s is %s (%s)", tostring(id), kind, why))
+end
+
+local function fmt1(v) return type(v) == "number" and string.format("%.1f", v) or "-" end
+
+local function finishUse(U)
+    G.use, G.item = nil, nil
+    local dur = (U.lastOn - U.start) / 1000
+    local smoked = G.tLastSmoke >= U.start
+    local focusRise = G.tFocusRise >= U.start
+    local kind, why = U.modelKind, U.modelKind and "prop model" or nil
+    if not kind and itemKind(U.id) then kind, why = itemKind(U.id), "known item id" end
+    if not kind and U.boost and not smoked and not focusRise then kind, why = "cocaine", "stamina boost, no puffs" end
+    if kind == "cocaine" and inList(CONFIG.notCocaineItems, U.id) then kind, why = nil, "listed in notCocaineItems" end
+    log(string.format("ITEM used: id %s, prop %s, %.1f s, health %s -> %s, stamina %s -> %s, max stamina %s -> %s, Focus %s -> %s, puffs %s, Focus rise %s, boost %s => %s (%s)",
+        tostring(U.id), tostring(U.model), dur, tostring(U.health0), tostring(U.health1),
+        fmt1(U.stam0), fmt1(U.stamPeak), fmt1(U.max0), fmt1(U.maxPeak), fmt1(U.focus0), fmt1(U.focus1),
+        smoked and "yes" or "no", focusRise and "yes" or "no", U.boost and "yes" or "no",
+        tostring(kind or "unknown"), tostring(why or "-")))
+    if U.modelKind then learnItem(U.id, U.modelKind, "prop model") end
+    if kind ~= "cocaine" then return end
+    if dur * 1000 < CONFIG.itemMinUseMs and not U.boost then
+        log("cocaine use too short, cancelled: not counted")
+        return
+    end
+    if why ~= "known item id" then learnItem(U.id, "cocaine", why) end
+    -- a stray health drop during the bag is not the start of a cigarette
+    local S = G.session
+    if S and not S.confirmed and S.start >= U.start - 500 then
+        log("dropped a possible cigarette that started during the bag")
+        G.session = nil
+    end
+    cocaineUse("game", why)
+end
+
+-- Called every tick with the current readings.
+local function trackItems(ped, health, focus)
+    local using, id = usingItem(ped)
+    local stam, stamMax = N("STAMINA_GET", ped), N("STAMINA_MAX", ped)
+    local U = G.use
+    if using then
+        G.itemSignalSeen = true
+        if not U then
+            U = { start = G.nowMs, lastOn = G.nowMs, health0 = health, stam0 = stam,
+                max0 = stamMax or G.lastStamMax, focus0 = focus, stamPeak = stam, maxPeak = stamMax }
+            G.use = U
+            log(string.format("item use started: id %s, stamina %s / %s", tostring(id), fmt1(stam), fmt1(stamMax)))
+        end
+        U.lastOn = G.nowMs
+        U.ending = nil
+        if type(id) == "number" and id ~= 0 then U.id = id end
+        if not U.model and G.nowMs >= (U.propAt or 0) then
+            U.propAt = G.nowMs + 250
+            local prop = N("ITEM_PROP", ped, 0)
+            if prop and prop ~= NO_ENTITY and vise.native.handle_valid(prop) then
+                U.model = N("ENTITY_MODEL", prop)
+                U.modelKind = modelKind(U.model)
+            end
+        end
+        G.item = { id = U.id, kind = U.modelKind or itemKind(U.id) }
+    elseif U and not U.ending and G.nowMs - U.lastOn >= 300 then
+        U.ending = G.nowMs   -- wait a moment for the effect to land
+    end
+    if U then
+        U.health1, U.focus1 = health, focus
+        if stam and (not U.stamPeak or stam > U.stamPeak) then U.stamPeak = stam end
+        if stamMax and (not U.maxPeak or stamMax > U.maxPeak) then U.maxPeak = stamMax end
+        if U.max0 and ((stamMax and stamMax >= U.max0 + CONFIG.boostJump)
+            or (stam and stam > U.max0 + CONFIG.boostJump)) then
+            U.boost = true
+        end
+        if U.ending and G.nowMs - U.ending >= CONFIG.itemSettleMs then finishUse(U) end
+    end
+    -- The game's stamina boost turning on outside an item use.
+    local last = G.lastStamMax
+    if stamMax then G.lastStamMax = stamMax end
+    if stamMax and last and stamMax - last >= CONFIG.boostJump and not G.use then
+        if CONFIG.cocaineDetectByBoost and not G.itemSignalSeen and not G.interWorks
+            and G.realMs >= G.boostWatchFrom and not G.session and G.nowMs - G.tLastSmoke > 20000 then
+            cocaineUse("game", string.format("stamina boost %.1f -> %.1f, no item signal in this build", last, stamMax))
+        else
+            log(string.format("stamina boost on (max %.1f -> %.1f) outside an item use: not counted", last, stamMax))
         end
     end
 end
@@ -828,29 +1221,87 @@ local PRESETS = {
     { name = "Wrecked lungs", level = 40, tolerance = 40, dependence = 40, lungs = 95 },
 }
 
+-- Cocaine stages (DELETE + INSERT with the panel open cycles them; the autotest runs them too).
+local COKE_PRESETS = {
+    { name = "Cocaine: clean", level = 0, tolerance = 0, dependence = 0 },
+    { name = "Cocaine: high", level = 40, tolerance = 10, dependence = 15, rush = 40 },
+    { name = "Cocaine: comedown", level = 15, tolerance = 15, dependence = 15, crash = 80 },
+    { name = "Cocaine: craving", level = 12, tolerance = 20, dependence = 60 },
+    { name = "Cocaine: withdrawal", level = 0, tolerance = 30, dependence = 90 },
+    { name = "Cocaine: overdose", level = 150, tolerance = 10, dependence = 40, rush = 60 },
+}
+
 local function applyPreset(i)
     local p = PRESETS[i]
     Core.debugSet(sim, "nicotine", p)
+    if i == 1 then Core.debugSet(sim, "cocaine", COKE_PRESETS[1]) end  -- clean = nothing at all
     G.preset = i .. " " .. p.name
+    log("DEBUG preset " .. G.preset)
+end
+
+local function applyCokePreset(i)
+    local p = COKE_PRESETS[i]
+    Core.debugSet(sim, "cocaine", p)
+    G.cokePreset = i
+    G.preset = "+" .. i .. " " .. p.name
+    log("DEBUG preset " .. G.preset)
+end
+
+-- The autotest runs the nicotine presets, then the cocaine ones.
+local function autotestSteps()
+    return #PRESETS + #COKE_PRESETS
+end
+
+local function applyAutotestStep(i)
+    if i <= #PRESETS then
+        applyPreset(i)
+    else
+        applyPreset(1)
+        applyCokePreset(i - #PRESETS)
+    end
+end
+
+local function cokeLine()
+    local c = Core.status(sim, "cocaine")
+    return string.format("cocaine %s lvl %.0f/%.0f high %.2f crash %.2f tol %.0f dep %.0f (last roll +%.1f)",
+        c.stage, c.level, c.threshold, c.buzz, c.crash, c.tolerance, c.dependence, c.lastRoll or 0)
+end
+
+-- DELETE + PAGEDOWN cycles these (THC only; nicotine and lungs stay as they are).
+local JOINT_PRESETS = {
+    { name = "Joint: high", level = 40, tolerance = 10, dependence = 5, rush = 40 },
+    { name = "Joint: greening out", level = 140, tolerance = 5, dependence = 5, rush = 60 },
+    { name = "Joint: craving (heavy user)", level = 8, tolerance = 70, dependence = 60 },
+    { name = "Joint: withdrawal (heavy user)", level = 0, tolerance = 80, dependence = 90 },
+    { name = "Joint: clean", level = 0, tolerance = 0, dependence = 0 },
+}
+
+local function nextJointPreset()
+    G.jointPreset = G.jointPreset % #JOINT_PRESETS + 1
+    local p = JOINT_PRESETS[G.jointPreset]
+    Core.debugSet(sim, "thc", p)
+    G.preset = "/ " .. p.name
     log("DEBUG preset " .. G.preset)
 end
 
 local function stageName(stage)
     local names = { normal = "Normal", buzz = "Buzz", craving = "Craving",
-        withdrawal = "Withdrawal", overdose = "Overdose" }
+        withdrawal = "Withdrawal", overdose = "Overdose", crash = "Comedown" }
     return names[stage] or stage
 end
 
 local function snapshotLine(m, st)
+    local t = Core.status(sim, "thc")
     return string.format(
-        "%s nic %.0f/%.0f high %.2f tol %.0f dep %.0f lungs %.0f | focus %s/%s wr %s drain x%.2f regen %s | shake %s %.2f drunk %.2f | stam x%.2f hp x%.2f cough %.1f",
+        "%s nic %.0f/%.0f high %.2f tol %.0f dep %.0f lungs %.0f | thc %s %.0f high %.2f tol %.0f dep %.0f | focus %s/%s wr %s drain x%.2f regen %s | shake %s %.2f drunk %.2f sway %.2f | stam x%.2f use x%.2f hp x%.2f cough %.1f",
         st.stage, st.level, st.threshold, st.buzz, st.tolerance, st.dependence, sim.lungs,
+        t.stage, t.level, t.buzz, t.tolerance, t.dependence,
         G.lastFocus and string.format("%.1f", G.lastFocus) or "-",
         G.focusMax and string.format("%.0f", G.focusMax) or "?",
         G.focusWritesOk == nil and "?" or (G.focusWritesOk and "ok" or "NO"),
         m.focusDrainMult, m.focusRegen and "y" or "n",
-        G.shakeKind or "none", G.shakeAmp, G.drunkOurs,
-        m.staminaRechargeMult, m.healthRechargeMult, m.coughPerMin)
+        G.shakeKind or "none", G.shakeAmp, G.drunkOurs, m.sway,
+        m.staminaRechargeMult, m.staminaDepletionMult, m.healthRechargeMult, m.coughPerMin)
 end
 
 local function focusUseText()
@@ -863,7 +1314,7 @@ local function startAutotest(ped)
     local saved = Core.serialize(sim)
     G.autotest = { step = 0, nextAt = 0, saved = saved, wasFrozen = G.frozen }
     G.frozen = true
-    log("AUTOTEST start (" .. #PRESETS .. " steps x " .. CONFIG.autoTestStepSec .. " s). Use Focus during the steps to measure drain.")
+    log("AUTOTEST start (" .. autotestSteps() .. " steps x " .. CONFIG.autoTestStepSec .. " s). Use Focus during the steps to measure drain.")
     -- Focus write test: half bar, read, put it back.
     local cur = readFocus(ped)
     if cur and G.focusWritesOk then
@@ -894,14 +1345,15 @@ local function runAutotest(m)
     if A.step > 0 then
         local st = Core.status(sim, "nicotine")
         log("AUTOTEST result " .. A.step .. ": " .. snapshotLine(m, st))
+        log("AUTOTEST result " .. A.step .. ": " .. cokeLine())
         log("AUTOTEST result " .. A.step .. ": " .. focusUseText())
     end
     A.step = A.step + 1
-    if A.step > #PRESETS then
+    if A.step > autotestSteps() then
         finishAutotest()
         return
     end
-    applyPreset(A.step)
+    applyAutotestStep(A.step)
     G.focusUse = { raw = 0, real = 0 }
     A.nextAt = G.nowMs + CONFIG.autoTestStepSec * 1000
 end
@@ -915,6 +1367,21 @@ local function handleKeys(ped)
         else
             onSmoke("key")
         end
+    end
+    if vise.input.just_pressed(CONFIG.testCocaineKey) then
+        if vise.input.is_down(CONFIG.resetModifierKey) and G.debug then
+            if not G.autotest then applyCokePreset(G.cokePreset % #COKE_PRESETS + 1) end
+        elseif vise.input.is_down(CONFIG.resetModifierKey) then
+            G.learnedItems = {}
+            vise.storage.set("learnedItems", G.learnedItems)
+            log("learned items forgotten")
+            say(tr("coke_forgot"))
+        else
+            cocaineUse("key")
+        end
+    end
+    if vise.input.just_pressed(CONFIG.testJointKey) then
+        onSmoke("key", "joint")
     end
     if vise.input.just_pressed(CONFIG.debugKey) then
         G.debug = not G.debug
@@ -946,6 +1413,13 @@ local function handleKeys(ped)
         else
             G.soundProbe = { n = -1, nextAt = 0 }
             log("SOUND PROBE start: pain sounds 0..40, 2.5 s each. Note the number that sounds like a cough.")
+        end
+    end
+    if vise.input.just_pressed(CONFIG.relabelKey) then
+        if vise.input.is_down(CONFIG.resetModifierKey) then
+            if not G.autotest then nextJointPreset() end
+        else
+            relabelLastSmoke()
         end
     end
     if vise.input.just_pressed("NUMPAD0") and not G.autotest then
@@ -1193,6 +1667,41 @@ local function updateCheckup(ped)
 end
 
 -- ------------------------------------------------------------ PAUSE / SLEEP ----
+-- --------------------------------------------------------- TEST MODE ----
+local Test = TestMode.new({
+    log = log,
+    spanish = function() return langCurrent == "es" end,
+    keys = { toggle = CONFIG.testModeKey, mark = CONFIG.testMarkKey, redo = CONFIG.testRedoKey },
+    labels = { toggle = "Num /", mark = "Num +", redo = "Num -" },
+})
+
+-- Raw readings for the test log, before the mod changes anything this tick.
+local function testSample(ped, busy)
+    local _, itemId, inter = usingItem(ped)
+    local focus = nil
+    if N("FOCUS_ENABLED", ped, FOCUS_SLOT) == true then focus = readFocus(ped) end
+    local st = Core.status(sim, "nicotine")
+    local propModel = nil
+    local prop = N("ITEM_PROP", ped, 0)
+    if prop and prop ~= 0 and vise.native.handle_valid(prop) then propModel = N("ENTITY_MODEL", prop) end
+    return {
+        health = N("GET_ENTITY_HEALTH", ped),
+        item = N("ITEM_HASH", ped),
+        itemId = itemId,
+        using = inter,
+        vehicle = N("IN_VEHICLE", ped, false),
+        busy = busy,
+        focus = focus,
+        stamina = N("STAMINA_GET", ped),
+        staminaMax = N("STAMINA_MAX", ped),
+        prop = propModel,
+        drunk = N("DRUNK_LEVEL", ped),
+        doses = sim.subs.nicotine.doses,
+        cigs = G.cigarettes,
+        stage = st.stage,
+    }
+end
+
 local function gameBusy()
     if not CONFIG.pauseInCutscenes then return false end
     return N("CUTSCENE") == true or N("FADED_OUT") == true or N("SWITCHING") == true
@@ -1213,6 +1722,116 @@ local function trackClock()
         log(string.format("time skip: %d game minutes -> body moved on %.0f min (lungs %.0f, blood %.1f)",
             d, simMin, sim.lungs, sim.subs.nicotine.level))
     end
+end
+
+-- ------------------------------------------------------------ HUD BARS ----
+-- One bar per substance with a high, in this order, each under the previous
+-- one that is on screen. To add a substance: one entry here (and its colours
+-- in CONFIG). icon(cx, cy, d, a, r, g, b, fa) draws inside the round badge.
+local function cigaretteIcon(cx, cy, d, a, r, g, b, fa)
+    local iw, ih = d * 0.58, math.max(2, d * 0.17)
+    local ix, iy = cx - iw / 2, cy - ih / 2
+    vise.ui.draw_rect(ix, iy, iw * 0.72, ih, 0.97, 0.95, 0.92, a)
+    vise.ui.draw_rect(ix + iw * 0.72, iy, iw * 0.28, ih, r, g, b, fa)
+end
+
+local function jointIcon(cx, cy, d, a, r, g, b, fa)
+    -- a cone-shaped joint: thin end, wide burning end
+    local iw, ih = d * 0.6, math.max(2, d * 0.2)
+    local ix = cx - iw / 2
+    vise.ui.draw_rect(ix, cy - ih * 0.3, iw * 0.25, ih * 0.6, 0.97, 0.95, 0.92, a)
+    vise.ui.draw_rect(ix + iw * 0.25, cy - ih * 0.4, iw * 0.25, ih * 0.8, 0.97, 0.95, 0.92, a)
+    vise.ui.draw_rect(ix + iw * 0.5, cy - ih * 0.5, iw * 0.3, ih, 0.97, 0.95, 0.92, a)
+    vise.ui.draw_rect(ix + iw * 0.8, cy - ih * 0.5, iw * 0.2, ih, r, g, b, fa)
+end
+
+local function bagIcon(cx, cy, d, a, r, g, b, fa)
+    -- a small baggie: white powder in a bag with a coloured seal on top
+    local bw, bh = d * 0.42, d * 0.46
+    local bx, by = cx - bw / 2, cy - bh / 2 + d * 0.06
+    vise.ui.draw_rect(bx, by, bw, bh, 0.97, 0.97, 0.98, a, d * 0.06)
+    vise.ui.draw_rect(bx, by - d * 0.1, bw, math.max(1, d * 0.08), r, g, b, fa)
+end
+
+local BAR_SPECS = {
+    { sub = "nicotine", enabled = function() return CONFIG.bar end,
+        color = function() return CONFIG.barColor end,
+        overdoseColor = function() return CONFIG.barOverdoseColor end,
+        icon = cigaretteIcon },
+    { sub = "thc", enabled = function() return CONFIG.bar and CONFIG.jointBar end,
+        color = function() return CONFIG.jointBarColor end,
+        overdoseColor = function() return CONFIG.jointBarOverdoseColor end,
+        icon = jointIcon },
+    { sub = "cocaine", enabled = function() return CONFIG.bar and CONFIG.cocaineBar end,
+        color = function() return CONFIG.cocaineBarColor end,
+        overdoseColor = function() return CONFIG.cocaineBarOverdoseColor end,
+        icon = bagIcon },
+}
+
+local function barState(sub)
+    local B = G.bars[sub]
+    if not B then
+        B = { max = 0, shown = 0, alpha = 0, kind = "buzz", row = nil,
+            warnUntil = -1e9, warnKind = nil, warnNextAt = 0 }
+        G.bars[sub] = B
+    end
+    return B
+end
+
+-- Advances one bar: how much high is left, the craving / withdrawal flash,
+-- fading and sliding to its row. Returns a snapshot for the render thread.
+local function updateBar(spec, row, rdt)
+    local B = barState(spec.sub)
+    local st = Core.status(sim, spec.sub)
+    local left = Core.buzzSecondsLeft(sim, spec.sub)
+    if left <= 0 then
+        B.max = 0
+    elseif left > B.max then
+        B.max = left               -- a new smoke fills it again
+    end
+    local target, visible = 0, false
+    local buzzFrac = B.max > 0 and left / B.max or 0
+    -- Craving / withdrawal: the empty bar flashes red now and then. Craving: a
+    -- short soft flash every minute and a half. Withdrawal: longer and more
+    -- often the worse it is.
+    local warnKind = st.withdrawal > 0 and "withdrawal" or st.craving > 0 and "craving" or nil
+    if warnKind and buzzFrac <= 0 then
+        if G.realMs >= B.warnNextAt then
+            local every
+            if warnKind == "withdrawal" then
+                B.warnUntil = G.realMs + CONFIG.withdrawalFlashSec * 1000
+                every = CONFIG.withdrawalFlashEverySec[1]
+                    + (CONFIG.withdrawalFlashEverySec[2] - CONFIG.withdrawalFlashEverySec[1]) * st.withdrawal
+            else
+                B.warnUntil = G.realMs + CONFIG.cravingFlashSec * 1000
+                every = CONFIG.cravingFlashEverySec
+            end
+            B.warnKind = warnKind
+            B.warnNextAt = G.realMs + every * 1000
+        end
+    else
+        B.warnNextAt = G.realMs + 3000   -- first flash a few seconds after it starts
+    end
+    if buzzFrac > 0 then
+        target, visible = buzzFrac, true
+        B.kind = st.stage == "overdose" and "overdose" or "buzz"
+    elseif G.realMs < B.warnUntil then
+        target, visible = 0, true
+        B.kind = B.warnKind or "withdrawal"
+    end
+    if B.row == nil or not visible and B.alpha <= 0 then
+        B.row = row
+    else
+        B.row = B.row + (row - B.row) * math.min(1, rdt * 12)
+    end
+    if visible then
+        B.shown = B.shown + (target - B.shown) * math.min(1, rdt * 8)
+        B.alpha = math.min(1, B.alpha + rdt / 0.3)
+    else
+        B.alpha = math.max(0, B.alpha - rdt / 0.5)
+        if B.alpha <= 0 then B.shown = 0 end
+    end
+    return { v = B.shown, alpha = B.alpha, kind = B.kind, t = G.realMs, left = left, row = B.row }
 end
 
 -- ----------------------------------------------------------------- TICK ----
@@ -1239,6 +1858,9 @@ local function tick(dtHost)
         G.lastFocus = nil
         G.drunkOurs = 0
         G.session = nil
+        G.use, G.item = nil, nil
+        G.lastStamMax = nil
+        G.boostWatchFrom = G.realMs + 10000
         G.needCalibration = true
     end
     G.pid = N("GET_PLAYER_INDEX") or 0
@@ -1268,17 +1890,29 @@ local function tick(dtHost)
             -- Dying clears the nicotine you had on you (habit and lungs stay).
             Core.clearBlood(sim)
             G.hud = nil
-            G.barAlpha, G.barShown, G.barMax = 0, 0, 0
-            log("player died: nicotine in blood reset")
+            G.bars = {}
+            log("player died: nicotine in blood reset (THC too)")
         end
         G.dead = true
         G.lastHealth, G.lastFocus = nil, nil
         G.session = nil
+        G.use, G.item = nil, nil
+        G.lastStamMax = nil
+        G.boostWatchFrom = G.realMs + 10000
         return
     end
     G.dead = false
 
-    if not G.frozen then Core.update(sim, dt) end
+    if not G.frozen then
+        Core.update(sim, dt)
+        G.simSec = G.simSec + dt
+    end
+
+    -- Guided test session: runs even in cutscenes and phone calls, so the
+    -- log shows them inside the step.
+    local busyNow = not G.checkupRun and gameBusy()
+    Test:update(vise.input, G.debug, G.realMs, function() return testSample(ped, busyNow) end)
+    G.testHud = Test:hud(G.realMs)
 
     -- Cutscenes, black screens, character switches: the body keeps going,
     -- but the mod touches nothing and shows nothing.
@@ -1288,7 +1922,7 @@ local function tick(dtHost)
             restoreAll()
             removePrompt()
             G.hud = nil
-            G.barAlpha, G.barShown = 0, 0
+            for _, B in pairs(G.bars) do B.alpha, B.shown = 0, 0 end
             G.checkupHold = 0
             log("paused (cutscene / black screen / switch)")
         end
@@ -1314,6 +1948,7 @@ local function tick(dtHost)
         if focus and G.lastFocus and focus - G.lastFocus >= CONFIG.detectFocusRise then
             G.tFocusRise = G.nowMs
         end
+        trackItems(ped, health, focus)
         trackPuffs(ped, health)
         health = N("GET_ENTITY_HEALTH", ped) or health
     end
@@ -1346,6 +1981,20 @@ local function tick(dtHost)
         end
     end
     G.lastFocus = focus
+
+    -- ---- cocaine overdose: the heart races, health slowly goes (one point at a time) ----
+    if m.healthDrainPerSec > 0 and health then
+        G.drainDebt = G.drainDebt + m.healthDrainPerSec * dt
+        if G.drainDebt >= 1 then
+            G.drainDebt = G.drainDebt - math.floor(G.drainDebt)
+            if health - 1 >= CONFIG.cocaineOverdoseMinHealth then
+                N("SET_ENTITY_HEALTH", ped, health - 1, NULL_U64, NULL_U64, false, false)
+                health = health - 1
+            end
+        end
+    else
+        G.drainDebt = 0
+    end
     G.lastHealth = health
 
     -- ---- stamina and health regen ----
@@ -1356,11 +2005,11 @@ local function tick(dtHost)
     -- ---- drunk walk (overdose) ----
     applyDrunk(ped, m.dizziness * CONFIG.drunkMax)
 
-    -- ---- camera: shaky hands always (stronger aiming), sway when dizzy ----
+    -- ---- camera: shaky hands always (stronger aiming), sway when dizzy or high ----
     local aiming = N("IS_PLAYER_FREE_AIMING", G.pid) == true
     if G.shakeKind ~= "cough" then
         local tremorAmp = m.aimTremor * (aiming and CONFIG.tremorAimAmplitude or CONFIG.tremorIdleAmplitude)
-        local dizzyAmp = m.dizziness * CONFIG.dizzyCameraAmplitude
+        local dizzyAmp = math.max(m.dizziness * CONFIG.dizzyCameraAmplitude, m.sway * CONFIG.highSwayAmplitude)
         if aiming and tremorAmp > 0.02 then
             applyShake("tremor", HAND_SHAKE, tremorAmp)
         elseif dizzyAmp > 0.02 then
@@ -1374,19 +2023,12 @@ local function tick(dtHost)
 
     -- ---- cough ----
     if m.coughPerMin > 0 and G.shakeKind ~= "cough" and rand() < m.coughPerMin * dt / 60 then
-        log("cough")
-        if #CONFIG.coughSounds > 0 then N("PLAY_PAIN", ped, pick(CONFIG.coughSounds), 1.0, false) end
-        stopShake()
-        N("SHAKE", HAND_SHAKE, CONFIG.coughShakeAmplitude)
-        G.shakeKind = "cough"
-        G.shakeAmp = CONFIG.coughShakeAmplitude
-        vise.timer.after(700, function()
-            if G.shakeKind == "cough" then stopShake() end
-        end)
+        cough(ped)
     end
 
     -- ---- stage messages and log ----
     local st = Core.status(sim, "nicotine")
+    local thc = Core.status(sim, "thc")
     G.msgCooldown = math.max(0, G.msgCooldown - dt)
     if st.stage ~= G.stage then
         if G.msgCooldown <= 0 and (st.stage == "craving" or st.stage == "withdrawal" or st.stage == "overdose") then
@@ -1397,13 +2039,41 @@ local function tick(dtHost)
         if CONFIG.verboseLog then log("now: " .. snapshotLine(m, st)) end
         G.stage = st.stage
     end
+    local cst = Core.status(sim, "cocaine")
+    G.cokeMsgCooldown = math.max(0, G.cokeMsgCooldown - dt)
+    if cst.stage ~= G.cokeStage then
+        if G.cokeMsgCooldown <= 0 and cst.stage ~= "normal" and cst.stage ~= "buzz" then
+            say(pick(tr("coke_" .. cst.stage)))
+            G.cokeMsgCooldown = 30
+        end
+        log("cocaine stage: " .. G.cokeStage .. " -> " .. cst.stage)
+        if CONFIG.verboseLog then log("now: " .. cokeLine()) end
+        G.cokeStage = cst.stage
+    end
+    if G.sayLater and G.nowMs >= G.sayLater.at then
+        say(G.sayLater.text)
+        G.sayLater = nil
+    end
+    if thc.stage ~= G.thcStage then
+        if G.msgCooldown <= 0 and (thc.stage == "craving" or thc.stage == "withdrawal" or thc.stage == "overdose") then
+            say(pick(tr("joint_" .. thc.stage)))
+            G.msgCooldown = 30
+        elseif G.thcStage == "overdose" and thc.stage ~= "overdose" and G.msgCooldown <= 0 then
+            say(pick(tr("joint_greenOver")))
+            G.msgCooldown = 30
+        end
+        log("THC stage: " .. G.thcStage .. " -> " .. thc.stage)
+        if CONFIG.verboseLog then log("now: " .. snapshotLine(m, st)) end
+        G.thcStage = thc.stage
+    end
     G.statusTimer = G.statusTimer + dt
     if CONFIG.verboseLog and G.statusTimer >= CONFIG.statusLogSec then
         G.statusTimer = 0
-        if st.stage ~= "normal" or G.debug or G.focusActive then
+        if st.stage ~= "normal" or thc.stage ~= "normal" or G.debug or G.focusActive then
             log("status: " .. snapshotLine(m, st))
             if G.focusUse.raw >= 0.05 then log("status: " .. focusUseText()) end
         end
+        if cst.stage ~= "normal" or G.debug then log("status: " .. cokeLine()) end
     end
 
     runAutotest(m)
@@ -1436,57 +2106,20 @@ local function tick(dtHost)
         saveCharacter()
     end
 
-    -- ---- nicotine bar ----
-    local left = Core.buzzSecondsLeft(sim, "nicotine")
-    if left <= 0 then
-        G.barMax = 0
-    elseif left > G.barMax then
-        G.barMax = left               -- a new cigarette fills it again
-    end
-    local target, visible = 0, false
-    local buzzFrac = G.barMax > 0 and left / G.barMax or 0
-    -- Craving / withdrawal: the empty bar flashes red now and then. Craving: a
-    -- short soft flash every minute and a half. Withdrawal: longer and more
-    -- often the worse it is.
-    local warnKind = st.withdrawal > 0 and "withdrawal" or st.craving > 0 and "craving" or nil
-    if warnKind and buzzFrac <= 0 then
-        if G.realMs >= G.warnNextAt then
-            local every
-            if warnKind == "withdrawal" then
-                G.warnUntil = G.realMs + CONFIG.withdrawalFlashSec * 1000
-                every = CONFIG.withdrawalFlashEverySec[1]
-                    + (CONFIG.withdrawalFlashEverySec[2] - CONFIG.withdrawalFlashEverySec[1]) * st.withdrawal
-            else
-                G.warnUntil = G.realMs + CONFIG.cravingFlashSec * 1000
-                every = CONFIG.cravingFlashEverySec
-            end
-            G.warnKind = warnKind
-            G.warnNextAt = G.realMs + every * 1000
-        end
-    else
-        G.warnNextAt = G.realMs + 3000   -- first flash a few seconds after it starts
-    end
-    if buzzFrac > 0 then
-        target, visible = buzzFrac, true
-        G.barKind = st.stage == "overdose" and "overdose" or "buzz"
-    elseif G.realMs < G.warnUntil then
-        target, visible = 0, true
-        G.barKind = G.warnKind or "withdrawal"
-    end
+    -- ---- HUD bars: one per substance with a high, stacked under the game's ----
     local rdt = G.realDt
     local rows = hudRows()
-    if G.barRow == nil or not visible and G.barAlpha <= 0 then
-        G.barRow = rows
-    else
-        G.barRow = G.barRow + (rows - G.barRow) * math.min(1, rdt * 12)
+    local barSnaps, stacked = {}, 0
+    for i, spec in ipairs(BAR_SPECS) do
+        if spec.enabled() then
+            local snap = updateBar(spec, rows + stacked, rdt)
+            snap.spec = i
+            stacked = stacked + snap.alpha
+            table.insert(barSnaps, snap)
+        end
     end
-    if visible then
-        G.barShown = G.barShown + (target - G.barShown) * math.min(1, rdt * 8)
-        G.barAlpha = math.min(1, G.barAlpha + rdt / 0.3)
-    else
-        G.barAlpha = math.max(0, G.barAlpha - rdt / 0.5)
-        if G.barAlpha <= 0 then G.barShown = 0 end
-    end
+    local nicBar = G.bars.nicotine
+    local left = Core.buzzSecondsLeft(sim, "nicotine")
 
     -- ---- snapshot for the HUD (render thread cannot call natives) ----
     G.hud = {
@@ -1498,11 +2131,28 @@ local function tick(dtHost)
         aiming = aiming,
         doses = sim.subs.nicotine.doses,
         puffs = G.session and G.session.puffs or 0,
-        bar = { v = G.barShown, alpha = G.barAlpha, kind = G.barKind, t = G.realMs, left = left,
-            row = G.barRow or 0, rows = rows },
+        bar = { v = nicBar and nicBar.shown or 0, alpha = nicBar and nicBar.alpha or 0,
+            kind = nicBar and nicBar.kind or "buzz", t = G.realMs, left = left,
+            row = nicBar and nicBar.row or rows, rows = rows },
+        bars = barSnaps,
+        thc = thc,
+        thcDoses = sim.subs.thc.doses,
+        thcLeft = Core.buzzSecondsLeft(sim, "thc"),
+        smoking = G.session and G.session.product or nil,
+        jointIds = jointIdsText(),
+        lastItem = G.lastSmoke and (G.lastSmoke.product .. " " .. tostring(itemKey(G.lastSmoke.item) or "no id")) or nil,
         probe = G.soundProbe and G.soundProbe.text or nil,
         subtitle = subtitleSnapshot(),
         checkup = G.checkupOffer,
+        coke = cst,
+        cokeLeft = Core.buzzSecondsLeft(sim, "cocaine"),
+        cokeDoses = sim.subs.cocaine.doses,
+        item = G.item,
+        learned = (function()
+            local n = 0
+            for _ in pairs(G.learnedItems) do n = n + 1 end
+            return n
+        end)(),
     }
 end
 
@@ -1538,7 +2188,7 @@ local function panelLines(h)
     add("SUBSTANCES OVERHAUL v" .. VERSION .. "  -  debug", "title")
     add("STAGE: " .. stageName(h.stage) .. stageDetail(h), "stage")
     if G.autotest then
-        add(string.format("AUTOTEST step %d/%d: %s", G.autotest.step, #PRESETS, G.preset or ""), "warn")
+        add(string.format("AUTOTEST step %d/%d: %s", G.autotest.step, autotestSteps(), G.preset or ""), "warn")
     elseif G.preset then
         add("Last preset: " .. G.preset, "dim")
     end
@@ -1549,7 +2199,16 @@ local function panelLines(h)
     add(string.format("Tolerance           %.0f/100 (a cig works %s)", st.tolerance, pct(st.effectiveness)))
     add(string.format("Dependence          %.0f/100", st.dependence))
     add(string.format("Lung damage         %.0f/100", h.lungs))
-    add(string.format("Cigarettes smoked   %.1f%s", h.doses, h.puffs > 0 and ("  (puffs now: " .. h.puffs .. ")") or ""))
+    add(string.format("Cigarettes smoked   %.1f%s", h.doses, h.puffs > 0 and h.smoking == "cigarette"
+        and ("  (puffs now: " .. h.puffs .. ")") or ""))
+    local t = h.thc
+    add(string.format("THC: %s   level %.0f   tolerance %.0f   dependence %.0f",
+        t.stage == "overdose" and "Greening out" or t.stage == "buzz" and "High" or stageName(t.stage),
+        t.level, t.tolerance, t.dependence), t.stage ~= "normal" and "warn" or "text")
+    add(string.format("Joints smoked       %.1f%s   high %s (%d s left)", h.thcDoses,
+        h.puffs > 0 and h.smoking == "joint" and ("  (puffs now: " .. h.puffs .. ")") or "",
+        pct(math.min(t.buzz, 1.5)), math.floor(h.thcLeft + 0.5)))
+    add("Joint item ids: " .. h.jointIds .. (h.lastItem and ("   last smoke: " .. h.lastItem) or ""), "dim")
     add("EFFECTS NOW", "head")
     add(string.format("Focus drain speed   x%.2f   refills by itself: %s", m.focusDrainMult, m.focusRegen and "yes" or "NO"))
     add(string.format("High strength       %s   (kick %.0f, needs %.0f)", pct(st.buzz), st.rush, st.kickNeeded))
@@ -1557,9 +2216,24 @@ local function panelLines(h)
     add(string.format("Focus bar           %s / %s", h.focus and string.format("%.1f", h.focus) or "-",
         G.focusMax and string.format("%.0f", G.focusMax) or "?"))
     add(string.format("Shaking hands       %s%s", pct(m.aimTremor), h.aiming and "  (aiming)" or ""))
-    add(string.format("Drunk walk          %s", pct(m.dizziness)))
+    add(string.format("Drunk walk          %s   camera sway %s", pct(m.dizziness), pct(m.sway)))
     add(string.format("Coughs per minute   %.1f", m.coughPerMin))
     add(string.format("Stamina regen       x%.2f   use x%.2f   health regen x%.2f", m.staminaRechargeMult, m.staminaDepletionMult, m.healthRechargeMult))
+    local c = h.coke
+    if c then
+        add("COCAINE: " .. stageName(c.stage) .. (c.stage == "buzz" and (" (" .. pct(math.min(c.buzz, 1)) .. ")")
+            or c.stage == "crash" and (" (" .. pct(c.crash) .. ")")
+            or c.stage == "craving" and (" (" .. pct(c.craving) .. ")")
+            or c.stage == "withdrawal" and (" (" .. pct(c.withdrawal) .. ")")
+            or c.stage == "overdose" and (" (" .. pct(c.overdose) .. ")") or ""), "head")
+        add(string.format("Cocaine in blood    %.0f   (craving below %.0f)", c.level, c.threshold))
+        add(string.format("Tolerance           %.0f/100 (a bag works %s)", c.tolerance, pct(c.effectiveness)))
+        add(string.format("Dependence          %.0f/100 (last bag +%.1f)", c.dependence, c.lastRoll or 0))
+        add(string.format("High time left      %d s   bags %.0f", math.floor(h.cokeLeft + 0.5), h.cokeDoses))
+        add(string.format("Health drain        %.2f/s", m.healthDrainPerSec))
+        add("Item in hand: " .. (h.item and (tostring(h.item.id) .. " " .. tostring(h.item.kind or "?")) or "-")
+            .. "   learned items: " .. h.learned, "dim")
+    end
     add("DOES IT WORK IN YOUR GAME?", "head")
     add("Health refund: " .. yesNo(G.healthSetWorks) .. "   Focus control: " .. yesNo(G.focusWritesOk))
     add("Drunk walk: " .. yesNo(G.drunkWorks))
@@ -1568,21 +2242,26 @@ local function panelLines(h)
     add("NUMPAD5 severe withdrawal  6 overdose", "dim")
     add("NUMPAD7 heavy smoker  8 wrecked lungs", "dim")
     add("NUMPAD9 autotest   0 freeze   HOME smoke   END close", "dim")
+    add("INSERT cocaine bag   DELETE+INSERT next cocaine stage", "dim")
     add("NUMPAD * sound probe (find a cough sound)", "dim")
+    add("PAGEUP test joint   PAGEDOWN last smoke was a joint / cigarette", "dim")
+    add("DELETE + PAGEDOWN joint stages (high, greening out, craving, withdrawal, clean)", "dim")
+    add("NUMPAD / guided test (then NUMPAD + start/end, - redo/skip)" .. (Test.active and "  [ON]" or ""), "dim")
     add(string.format("NUMPAD . language: %s%s   (game id %s)", langChoice,
         langChoice == "auto" and (" = " .. langCurrent) or "", tostring(gameLangId)), "dim")
     return L
 end
 
-local function drawNicotineBar(b, w, hgt)
+local function drawBar(b, w, hgt)
     if not CONFIG.bar or not b or b.alpha <= 0.01 then return end
+    local spec = BAR_SPECS[b.spec] or BAR_SPECS[1]
     local s = hgt / 1080
     local x = CONFIG.barX * s
     local y = (CONFIG.barY + b.row * CONFIG.barRowStep) * s
     local bw, bh = CONFIG.barWidth * s, CONFIG.barHeight * s
     local o = math.max(1, CONFIG.barOutline * s)
-    local c = CONFIG.barColor
-    if b.kind == "overdose" then c = CONFIG.barOverdoseColor end
+    local c = spec.color()
+    if b.kind == "overdose" then c = spec.overdoseColor() end
     if b.kind == "withdrawal" or b.kind == "craving" then c = CONFIG.barWithdrawalColor end
     local r, g, bl = c[1] / 255, c[2] / 255, c[3] / 255
     local a = b.alpha
@@ -1591,14 +2270,11 @@ local function drawNicotineBar(b, w, hgt)
         fa = a * (0.65 + 0.35 * math.cos(b.t / 1000 * math.pi * 4))
     end
     if CONFIG.barIcon then
-        -- dark round badge with a small cigarette, like the game's icons
+        -- dark round badge with a small icon, like the game's
         local d = CONFIG.barIconSize * s
         local cx, cy = CONFIG.barIconX * s, y + bh / 2
         vise.ui.draw_rect(cx - d / 2, cy - d / 2, d, d, 0.22, 0.22, 0.25, a * 0.85, d / 2)
-        local iw, ih = d * 0.58, math.max(2, d * 0.17)
-        local ix, iy = cx - iw / 2, cy - ih / 2
-        vise.ui.draw_rect(ix, iy, iw * 0.72, ih, 0.97, 0.95, 0.92, a)
-        vise.ui.draw_rect(ix + iw * 0.72, iy, iw * 0.28, ih, r, g, bl, fa)
+        spec.icon(cx, cy, d, a, r, g, bl, fa)
     end
     -- outline, empty part (the colour, darker), then the filled part
     vise.ui.draw_rect(x, y, bw, bh, 0.12, 0.12, 0.17, a * 0.9)
@@ -1636,6 +2312,20 @@ local function drawSubtitle(sub, w, hgt)
     vise.ui.draw_text(x, y, sub.text, 1, 1, 1, a)
 end
 
+-- Guided test session: what to do now, top centre.
+local function drawTestBanner(t, w, hgt)
+    if not t then return end
+    local k = hgt / 1080
+    local bw, bh = 760 * k, 56 * k
+    local x, y = (w - bw) / 2, 18 * k
+    vise.ui.draw_rect(x, y, bw, bh, 0, 0, 0, 0.72, 5 * k)
+    if t.open then vise.ui.draw_rect(x, y + bh - 4 * k, bw, 4 * k, 0.4, 0.9, 0.4, 0.95) end
+    vise.ui.draw_text(x + 14 * k, y + 7 * k, t.title, 1, 0.85, 0.4, 1)
+    local r, g, b = 0.85, 0.85, 0.85
+    if t.open then r, g, b = 0.5, 1, 0.5 end
+    vise.ui.draw_text(x + 14 * k, y + 29 * k, t.hint, r, g, b, 1)
+end
+
 -- Our own check-up prompt (only when the game's prompt is not available).
 local function drawCheckupOffer(c, w, hgt)
     if not c then return end
@@ -1656,11 +2346,12 @@ if vise.ui and vise.ui.on_hud then
         if not w or w <= 0 then return end
         local fade = G.fade
         local h = G.hud
+        drawTestBanner(G.testHud, w, hgt)
         if not h then
             if fade > 0 then vise.ui.draw_rect(0, 0, w, hgt, 0, 0, 0, fade) end
             return
         end
-        drawNicotineBar(h.bar, w, hgt)
+        for _, b in ipairs(h.bars or {}) do drawBar(b, w, hgt) end
         drawCheckupOffer(h.checkup, w, hgt)
         if h.probe then
             vise.ui.draw_rect(w * 0.5 - 260, hgt * 0.12 - 6, 520, 30, 0, 0, 0, 0.7, 4)
