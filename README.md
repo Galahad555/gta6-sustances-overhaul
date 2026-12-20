@@ -99,6 +99,7 @@ With the debug panel open:
 | `DELETE` + `PAGEDOWN` | Joint stages, one per press: high, greening out, craving, withdrawal, clean |
 | `DELETE` + `INSERT` | Cocaine stages, one per press: clean, high, comedown, craving, withdrawal, overdose |
 | `MULTIPLY` (numpad `*`) | Sound probe: plays the game's pain sounds 0–40 to find a cough; put the numbers in `coughSounds` (default 3 and 6) |
+| `DIVIDE` (numpad `/`) | Start or stop the guided test session (see below) |
 
 Presets change your real progress. `NUMPAD1` or `DELETE` + `HOME` brings you back to zero.
 
@@ -118,6 +119,20 @@ The panel shows the current **stage** at the top (Normal, Buzz, Craving, Withdra
 
 While playing, the mod also logs every stage change and a status line every 10 seconds while something is going on. Set `verboseLog = false` in `CONFIG` to turn that off.
 
+## Guided test session
+
+A tool to learn how the game shows each item (cigarette, joint, vape, cocaine) before the mod handles it. With the debug panel open, press numpad `/`. A banner at the top of the screen says what to do at each step: stand still, one cigarette puff, the rest of the cigarette, half a cigarette, one joint puff, the rest of the joint, the vape, a cocaine baggie, and a minute of walking around after it.
+
+| Key | What it does |
+|---|---|
+| numpad `+` | Start the step / the step is done |
+| numpad `-` | Step running: something got in the way (a phone call, a fight), throw it away and redo it. Step not started: you don't have that item, skip it |
+| numpad `/` (panel open) | Stop the session, or hide the "test done" banner |
+
+The marks work with the panel closed. While a step is running, every change in what the game reports goes to `vise.log` on lines starting with `TEST`, with the seconds since the step started: health, the item in use (hash, id and the model of the prop in hand), the item-use signal, vehicle, cutscene or black screen, Focus, stamina and max stamina, drunk level, and what the mod counted. Each step ends with a `TEST <<< END` summary line. Outside a step only changes of the item in use are logged. The mod keeps working as usual during the test, so what you smoke counts for your character.
+
+The steps and keys are in `src/substances_testmode.luau` and `CONFIG` (`testModeKey`, `testMarkKey`, `testRedoKey`).
+
 ## Save data
 
 Progress (nicotine, THC, cocaine, tolerance, dependence, lungs) is saved per character in `scripts/.data/substances_overhaul.json`. It is shared by all save games. Progress from before v1.6 goes to the first character you play.
@@ -126,7 +141,7 @@ Progress (nicotine, THC, cocaine, tolerance, dependence, lungs) is saved per cha
 
 - Source lives in `src/`. `python tools/build.py` bundles it into single files in `dist/scripts/`, so the game does not need `require()`.
 - `python tools/simulate.py` shows how the numbers evolve for different play styles; `python tools/calibrate.py` checks them against the design targets.
-- `python tools/test_fake_game.py` runs the mod against a fake game (cigarette, joint and cocaine detection, Focus control, stages, debug presets, autotest).
+- `python tools/test_fake_game.py` runs the mod against a fake game (cigarette, joint and cocaine detection, Focus control, stages, debug presets, autotest, guided test session).
 - Both tools need `pip install lupa`.
 - To add a new substance: add a substance and at least one product in `src/substances_data.luau`, its lines in `src/substances_lang.luau`, and an entry in `BAR_SPECS` in `src/main.luau` if it should have a bar.
 

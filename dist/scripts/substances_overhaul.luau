@@ -31,6 +31,8 @@
 --     MULTIPLY     sound probe: plays the game's pain sounds to find a cough (numpad "*")
 --     PAGEDOWN     "that was a joint" / "no, it was a cigarette"
 --     DELETE + PAGEDOWN  joint stages: high, greening out, craving, withdrawal, clean
+--     DIVIDE       guided test session (numpad "/"): then numpad "+" marks the
+--                  start/end of each step and numpad "-" redoes or skips it
 -- ============================================================================
 
 -- ---------------------------------------------------------------- CONFIG ----
@@ -41,6 +43,11 @@ local CONFIG = {
     relabelKey = "PAGEDOWN",    -- panel open: the last smoke was a joint (or, again, a cigarette)
                                 -- panel open, with resetModifierKey held: cycle the joint stages
     resetModifierKey = "DELETE",
+    -- Guided test session (see README): start it with the panel open, then
+    -- mark the start and end of each action. Lines go to vise.log as "TEST".
+    testModeKey = "DIVIDE",      -- numpad /
+    testMarkKey = "ADD",         -- numpad +
+    testRedoKey = "SUBTRACT",    -- numpad -
 
     -- "auto" follows the game's language. Or force one: "en", "es", "pt",
     -- "fr", "de", "it", "pl", "ru".
@@ -1280,6 +1287,238 @@ return M
 
 -- <<< substances_lang.luau
 end)()
+local TestMode = (function()
+-- >>> substances_testmode.luau
+-- ============================================================================
+-- Guided test session.
+--
+-- The player goes through a fixed list of actions (one cigarette puff, the
+-- rest of the cigarette, a joint, the vape, cocaine...) and marks the start
+-- and the end of each one with a key. While a step is open, every change in
+-- what the game reports (health, the item in use, Focus, stamina, drunk
+-- level) goes to vise.log on lines starting with "TEST", with the time since
+-- the step started. Each step ends with a one-line summary.
+--
+-- That tells us, for each item, how the game shows it: which item id, how
+-- much health a use takes, whether it touches Focus, how long it lasts.
+--
+-- Keys (set in main.luau CONFIG):
+--   testModeKey (panel open)  start / stop the test session
+--   testMarkKey               start the step / the step is done
+--   testRedoKey               step open: something got in the way, redo it
+--                             step not started: I don't have this item, skip
+-- ============================================================================
+
+local M = {}
+
+-- What the player does at each step. "es" is shown when the messages are in
+-- Spanish, "en" otherwise.
+M.STEPS = {
+    { id = "idle", en = "Stand still ~15 s, do nothing", es = "Quedate quieto unos 15 s, sin hacer nada" },
+    { id = "cig_puff", en = "Cigarette: take ONE puff only", es = "Cigarrillo: da UNA sola pitada" },
+    { id = "cig_rest", en = "Same cigarette: smoke the rest to the end", es = "El mismo cigarrillo: fumalo hasta el final" },
+    { id = "cig_half", en = "New cigarette: 4 puffs, then put it away", es = "Cigarrillo nuevo: 4 pitadas y guardalo o tiralo" },
+    { id = "joint_puff", en = "Joint: take ONE puff only", es = "Porro: da UNA sola pitada" },
+    { id = "joint_rest", en = "Same joint: smoke the rest to the end", es = "El mismo porro: fumalo hasta el final" },
+    { id = "vape_puff", en = "Vape: ONE puff only", es = "Vape: UNA sola pitada" },
+    { id = "vape_rest", en = "Vape: keep going until the game stops it (or 5 puffs)", es = "Vape: seguí hasta que el juego lo corte (o 5 pitadas)" },
+    { id = "coke", en = "Cocaine: take ONE baggie", es = "Cocaína: tomate UNA bolsita" },
+    { id = "after", en = "Wait ~1 min, walk and run a bit", es = "Esperá 1 minuto, caminá y corré un poco" },
+}
+
+-- Which sample fields are logged, and the smallest change worth a line.
+local FIELDS = {
+    { "health", 1 }, { "item", 0 }, { "itemId", 0 }, { "prop", 0 }, { "using", 0 }, { "vehicle", 0 },
+    { "busy", 0 }, { "focus", 0.25 }, { "stamina", 0.05 }, { "staminaMax", 0.05 }, { "drunk", 0.05 },
+    { "doses", 0.01 }, { "cigs", 0 }, { "stage", 0 },
+}
+
+local function fmt(v)
+    if type(v) == "number" then
+        if v == math.floor(v) then return string.format("%d", v) end
+        return string.format("%.2f", v)
+    end
+    return tostring(v)
+end
+
+local function changed(a, b, eps)
+    if type(a) == "number" and type(b) == "number" then
+        if eps == 0 then return a ~= b end
+        return math.abs(a - b) >= eps
+    end
+    return a ~= b
+end
+
+local function snapshot(s)
+    local parts = {}
+    for _, f in ipairs(FIELDS) do
+        table.insert(parts, f[1] .. "=" .. fmt(s[f[1]]))
+    end
+    return table.concat(parts, " ")
+end
+
+-- cfg: { log = function(text), spanish = function() -> bool,
+--        keys = { toggle =, mark =, redo = },
+--        labels = { toggle =, mark =, redo = } }   -- key names as shown on screen
+function M.new(cfg)
+    return setmetatable({ cfg = cfg, active = false, step = 1, open = nil, last = nil, done = 0 },
+        { __index = M })
+end
+
+function M:log(text)
+    self.cfg.log("TEST " .. text)
+end
+
+function M:label(i)
+    local s = M.STEPS[i]
+    if not s then return "" end
+    return self.cfg.spanish() and s.es or s.en
+end
+
+function M:start(sample, nowMs)
+    self.active = true
+    self.step = 1
+    self.open = nil
+    self.done = 0
+    self.last = sample
+    self:log(string.format("session start (%d steps) | %s", #M.STEPS, snapshot(sample)))
+end
+
+function M:stop(reason)
+    if self.open then self:log("step " .. self.step .. " left open (" .. reason .. ")") end
+    self:log(string.format("session end (%s): %d of %d steps done", reason, self.done, #M.STEPS))
+    self.active = false
+    self.open = nil
+end
+
+function M:openStep(sample, nowMs)
+    local s = M.STEPS[self.step]
+    self.open = { t0 = nowMs, first = sample, drops = 0, dropSum = 0, items = {}, busyMs = 0, focusMax = sample.focus,
+        focusMin = sample.focus }
+    self:log(string.format(">>> START step %d/%d %s: %s | %s", self.step, #M.STEPS, s.id, s.en, snapshot(sample)))
+end
+
+function M:closeStep(sample, nowMs)
+    local s, o = M.STEPS[self.step], self.open
+    local secs = (nowMs - o.t0) / 1000
+    local items = {}
+    for k in pairs(o.items) do table.insert(items, k) end
+    table.sort(items)
+    local function delta(name)
+        local a, b = o.first[name], sample[name]
+        if type(a) ~= "number" or type(b) ~= "number" then return "?" end
+        return string.format("%+.2f", b - a)
+    end
+    self:log(string.format("<<< END step %d %s (%.1f s): health drops %d (total -%d), net health %s, items [%s], "
+        .. "focus %s (min %s max %s), stamina %s (max %s), drunk %s, cigarettes counted by the mod %s, cigarettes finished %s, "
+        .. "paused %.1f s | %s",
+        self.step, s.id, secs, o.drops, o.dropSum, delta("health"), table.concat(items, ", "),
+        delta("focus"), fmt(o.focusMin), fmt(o.focusMax), delta("stamina"), delta("staminaMax"), delta("drunk"),
+        delta("doses"), delta("cigs"), o.busyMs / 1000, snapshot(sample)))
+    self.open = nil
+    self.done = self.done + 1
+    self:advance()
+end
+
+function M:advance()
+    self.step = self.step + 1
+    if self.step > #M.STEPS then
+        self:stop("all steps done")
+        self.finished = true
+    end
+end
+
+-- Called every tick by main with a sampler (only used while active) and
+-- whether the debug panel is open.
+function M:update(input, panelOpen, nowMs, sampler)
+    local k = self.cfg.keys
+    if panelOpen and input.just_pressed(k.toggle) then
+        if self.active then
+            self:stop("stopped by the player")
+        elseif self.finished then
+            self.finished = false
+        else
+            self:start(sampler(), nowMs)
+        end
+        return
+    end
+    if not self.active then return end
+    local sample = sampler()
+    local o = self.open
+
+    -- Log every change: inside a step with its time, outside only the item.
+    local prev = self.last or sample
+    for _, f in ipairs(FIELDS) do
+        local name, eps = f[1], f[2]
+        if changed(prev[name], sample[name], eps) and (o or name == "item" or name == "itemId" or name == "prop" or name == "using") then
+            local extra = ""
+            if name == "health" and type(prev.health) == "number" and type(sample.health) == "number" then
+                local d = sample.health - prev.health
+                extra = string.format(" (%+d)", d)
+                if o and d < 0 then
+                    o.drops = o.drops + 1
+                    o.dropSum = o.dropSum - d
+                end
+            end
+            local where = o and string.format("step %d +%.1fs", self.step, (nowMs - o.t0) / 1000) or "between steps"
+            self:log(string.format("%s %s %s -> %s%s", where, name, fmt(prev[name]), fmt(sample[name]), extra))
+        end
+    end
+    if o then
+        if sample.item ~= nil and sample.item ~= 0 then o.items["item " .. fmt(sample.item)] = true end
+        if sample.itemId ~= nil and sample.itemId ~= 0 then o.items["id " .. fmt(sample.itemId)] = true end
+        if sample.prop ~= nil and sample.prop ~= 0 then o.items["prop " .. fmt(sample.prop)] = true end
+        if type(sample.focus) == "number" then
+            o.focusMin = math.min(o.focusMin or sample.focus, sample.focus)
+            o.focusMax = math.max(o.focusMax or sample.focus, sample.focus)
+        end
+        if sample.busy then o.busyMs = o.busyMs + math.max(0, nowMs - (self.lastMs or nowMs)) end
+    end
+    self.last = sample
+    self.lastMs = nowMs
+
+    if input.just_pressed(k.mark) then
+        if o then self:closeStep(sample, nowMs) else self:openStep(sample, nowMs) end
+    elseif input.just_pressed(k.redo) then
+        if o then
+            self:log(string.format("xxx REDO step %d %s: interrupted, discarded after %.1f s",
+                self.step, M.STEPS[self.step].id, (nowMs - o.t0) / 1000))
+            self.open = nil
+        else
+            self:log(string.format("--- SKIP step %d %s: skipped by the player (does not have it)", self.step, M.STEPS[self.step].id))
+            self:advance()
+        end
+    end
+end
+
+-- What the HUD shows (the render thread cannot call natives).
+function M:hud(nowMs)
+    if not self.active and not self.finished then return nil end
+    local es = self.cfg.spanish()
+    local k = self.cfg.labels or self.cfg.keys
+    if not self.active then
+        return { title = es and "PRUEBA TERMINADA - pasame el vise.log" or "TEST DONE - send vise.log",
+            hint = es and ("Panel END + " .. k.toggle .. " para cerrar este aviso")
+                or ("END panel + " .. k.toggle .. " to hide this"),
+            open = false }
+    end
+    local title = string.format("%s %d/%d: %s", es and "PRUEBA" or "TEST", self.step, #M.STEPS, self:label(self.step))
+    local hint
+    if self.open then
+        local secs = math.floor((nowMs - self.open.t0) / 1000)
+        hint = es and string.format("EN CURSO %d s   %s = terminé   %s = me interrumpieron, repetir", secs, k.mark, k.redo)
+            or string.format("RUNNING %d s   %s = done   %s = interrupted, redo", secs, k.mark, k.redo)
+    else
+        hint = es and string.format("%s = empiezo   %s = no lo tengo, saltar", k.mark, k.redo)
+            or string.format("%s = start   %s = I don't have it, skip", k.mark, k.redo)
+    end
+    return { title = title, hint = hint, open = self.open ~= nil }
+end
+
+return M
+
+-- <<< substances_testmode.luau
+end)()
 
 local TAG = "[SubstancesOverhaul] "
 local VERSION = "1.8.0"
@@ -1329,6 +1568,8 @@ local NAT = {
     ITEM_HASH = { "ENTITY::_GET_INVENTORY_HASH_FROM_ENTITY", "h->i32" },
     IN_ITEM_INTERACTION = { "ENTITY::_IS_ENTITY_IN_ITEM_INTERACTION", "h->b" },
     ITEM_ID = { "TASK::GET_ITEM_INTERACTION_ITEM_ID", "h,b->u32" },  -- the item in use, 0 = none
+    ITEM_PROP = { "TASK::_GET_ITEM_INTERACTION_PROP_ENTITY", "h,i32->h" }, -- the prop in hand (test log only)
+    STAMINA_MAX = { "PED::_GET_PED_MAX_STAMINA", "h->f32" },
     STAMINA_RECHARGE = { "0xC5754B5BCBA36066", "h,f32->" },
     HEALTH_RECHARGE = { "0x57C5EAAF21E4E6F8", "h,f32->" },
     SHAKE = { "CAMERA::SHAKE_GAMEPLAY_CAM", "u32,f32->" },
@@ -2747,6 +2988,41 @@ local function updateCheckup(ped)
 end
 
 -- ------------------------------------------------------------ PAUSE / SLEEP ----
+-- --------------------------------------------------------- TEST MODE ----
+local Test = TestMode.new({
+    log = log,
+    spanish = function() return langCurrent == "es" end,
+    keys = { toggle = CONFIG.testModeKey, mark = CONFIG.testMarkKey, redo = CONFIG.testRedoKey },
+    labels = { toggle = "Num /", mark = "Num +", redo = "Num -" },
+})
+
+-- Raw readings for the test log, before the mod changes anything this tick.
+local function testSample(ped, busy)
+    local _, itemId, inter = usingItem(ped)
+    local focus = nil
+    if N("FOCUS_ENABLED", ped, FOCUS_SLOT) == true then focus = readFocus(ped) end
+    local st = Core.status(sim, "nicotine")
+    local propModel = nil
+    local prop = N("ITEM_PROP", ped, 0)
+    if prop and prop ~= 0 and vise.native.handle_valid(prop) then propModel = N("ENTITY_MODEL", prop) end
+    return {
+        health = N("GET_ENTITY_HEALTH", ped),
+        item = N("ITEM_HASH", ped),
+        itemId = itemId,
+        using = inter,
+        vehicle = N("IN_VEHICLE", ped, false),
+        busy = busy,
+        focus = focus,
+        stamina = N("STAMINA_GET", ped),
+        staminaMax = N("STAMINA_MAX", ped),
+        prop = propModel,
+        drunk = N("DRUNK_LEVEL", ped),
+        doses = sim.subs.nicotine.doses,
+        cigs = G.cigarettes,
+        stage = st.stage,
+    }
+end
+
 local function gameBusy()
     if not CONFIG.pauseInCutscenes then return false end
     return N("CUTSCENE") == true or N("FADED_OUT") == true or N("SWITCHING") == true
@@ -2952,6 +3228,12 @@ local function tick(dtHost)
         Core.update(sim, dt)
         G.simSec = G.simSec + dt
     end
+
+    -- Guided test session: runs even in cutscenes and phone calls, so the
+    -- log shows them inside the step.
+    local busyNow = not G.checkupRun and gameBusy()
+    Test:update(vise.input, G.debug, G.realMs, function() return testSample(ped, busyNow) end)
+    G.testHud = Test:hud(G.realMs)
 
     -- Cutscenes, black screens, character switches: the body keeps going,
     -- but the mod touches nothing and shows nothing.
@@ -3285,6 +3567,7 @@ local function panelLines(h)
     add("NUMPAD * sound probe (find a cough sound)", "dim")
     add("PAGEUP test joint   PAGEDOWN last smoke was a joint / cigarette", "dim")
     add("DELETE + PAGEDOWN joint stages (high, greening out, craving, withdrawal, clean)", "dim")
+    add("NUMPAD / guided test (then NUMPAD + start/end, - redo/skip)" .. (Test.active and "  [ON]" or ""), "dim")
     add(string.format("NUMPAD . language: %s%s   (game id %s)", langChoice,
         langChoice == "auto" and (" = " .. langCurrent) or "", tostring(gameLangId)), "dim")
     return L
@@ -3350,6 +3633,20 @@ local function drawSubtitle(sub, w, hgt)
     vise.ui.draw_text(x, y, sub.text, 1, 1, 1, a)
 end
 
+-- Guided test session: what to do now, top centre.
+local function drawTestBanner(t, w, hgt)
+    if not t then return end
+    local k = hgt / 1080
+    local bw, bh = 760 * k, 56 * k
+    local x, y = (w - bw) / 2, 18 * k
+    vise.ui.draw_rect(x, y, bw, bh, 0, 0, 0, 0.72, 5 * k)
+    if t.open then vise.ui.draw_rect(x, y + bh - 4 * k, bw, 4 * k, 0.4, 0.9, 0.4, 0.95) end
+    vise.ui.draw_text(x + 14 * k, y + 7 * k, t.title, 1, 0.85, 0.4, 1)
+    local r, g, b = 0.85, 0.85, 0.85
+    if t.open then r, g, b = 0.5, 1, 0.5 end
+    vise.ui.draw_text(x + 14 * k, y + 29 * k, t.hint, r, g, b, 1)
+end
+
 -- Our own check-up prompt (only when the game's prompt is not available).
 local function drawCheckupOffer(c, w, hgt)
     if not c then return end
@@ -3370,6 +3667,7 @@ if vise.ui and vise.ui.on_hud then
         if not w or w <= 0 then return end
         local fade = G.fade
         local h = G.hud
+        drawTestBanner(G.testHud, w, hgt)
         if not h then
             if fade > 0 then vise.ui.draw_rect(0, 0, w, hgt, 0, 0, 0, fade) end
             return

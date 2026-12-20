@@ -947,11 +947,67 @@ def main():
         step(gs, tickss)
     check(any("not using an item" in s for s in gs.logs) and gs.health == hp - 3, "a drop without item use is ignored")
 
+    # Guided test session: marks, redo, skip, cutscene inside a step.
+    gt = Game()
+    Lt, tickst, hudst, _ = make_runtime(gt)
+    gt.using_item = False
+    for _ in range(20):
+        step(gt, tickst)
+    press(gt, tickst, "ADD")
+    check(not any(" TEST " in s for s in gt.logs), "test keys do nothing before the session starts")
+    press(gt, tickst, "END")
+    press(gt, tickst, "DIVIDE")
+    check(any("TEST session start" in s for s in gt.logs), "numpad / with the panel open starts the test session")
+    press(gt, tickst, "END")  # close the panel: the marks still work
+    press(gt, tickst, "ADD")
+    check(any("TEST >>> START step 1/" in s for s in gt.logs), "numpad + opens step 1 with the panel closed")
+    for _ in range(10):
+        step(gt, tickst)
+    press(gt, tickst, "ADD")
+    check(any("TEST <<< END step 1 idle" in s for s in gt.logs), "numpad + closes step 1")
+    press(gt, tickst, "ADD")
+    gt.using_item = True
+    step(gt, tickst)
+    gt.health -= 3
+    step(gt, tickst)
+    gt.using_item = False
+    for _ in range(5):
+        step(gt, tickst)
+    press(gt, tickst, "ADD")
+    end2 = [s for s in gt.logs if "TEST <<< END step 2 cig_puff" in s]
+    check(end2 and "health drops 1 (total -3)" in end2[0] and "cigarettes counted by the mod +0.11" in end2[0],
+          "step 2 summary shows the puff: " + (end2[0][:160] if end2 else "missing"))
+    check(any("TEST step 2 +" in s and "health 130 -> 127 (-3)" in s for s in gt.logs), "raw health drop logged inside the step")
+    press(gt, tickst, "ADD")
+    gt.cutscene = True  # e.g. a phone call or cutscene in the middle
+    for _ in range(5):
+        step(gt, tickst)
+    gt.cutscene = False
+    press(gt, tickst, "SUBTRACT")
+    check(any("TEST xxx REDO step 3" in s for s in gt.logs) and any("TEST step 3 +" in s and "busy false -> true" in s for s in gt.logs),
+          "numpad - in an open step discards it; the pause shows in the log")
+    press(gt, tickst, "SUBTRACT")
+    check(any("TEST --- SKIP step 3" in s for s in gt.logs), "numpad - with no step open skips it")
+    for _ in range(10):
+        press(gt, tickst, "SUBTRACT")
+    check(any("TEST session end (all steps done)" in s for s in gt.logs), "the session ends after the last step")
+    gt.rects.clear()
+    for f in hudst:
+        f()
+    check(any(abs(r[2] - 760 * 1080 / 1080) < 1 for r in gt.rects), "the 'test done' banner is drawn")
+    press(gt, tickst, "END")
+    press(gt, tickst, "DIVIDE")
+    gt.rects.clear()
+    for f in hudst:
+        f()
+    check(not any(abs(r[2] - 760) < 1 for r in gt.rects), "numpad / hides the 'test done' banner")
+
     coke_logs = test_cocaine()
 
-    errors = [s for s in coke_logs + gs.logs + gj.logs + gg.logs + gp.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
+    errors = [s for s in gt.logs + coke_logs + gs.logs + gj.logs + gg.logs + gp.logs + gd.logs + gi.logs + gc.logs + g6.logs + g.logs + g2.logs + g3.logs + g4.logs + g5.logs if "error" in s.lower()]
     check(not errors, "no errors in the log" + (f": {errors[:2]}" if errors else ""))
 
+    pathlib.Path("/tmp/fake_test_log.txt").write_text("\n".join(gt.logs), encoding="utf-8")
     pathlib.Path("/tmp/fake_game_log.txt").write_text("\n".join(g.logs), encoding="utf-8")
     print(f"\n{failures} failures")
     sys.exit(1 if failures else 0)
